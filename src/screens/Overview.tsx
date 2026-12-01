@@ -444,7 +444,7 @@ export default function Overview() {
       </div>
     </header>
 
-    <p id="overview-scope" className="preview-note">{liveKpiUnitTestTime ? 'Summary range/purpose: live tiles and panels follow the selected range and Run purpose unless they say otherwise. Model, Mode, Channels and Station apply to every live panel; Operator is a disabled preview. The 31-day charts highlight the selected range, and the run activity card keeps its own window. Tiles marked Demo are synthetic.' : 'Summary range/purpose: counts, yields, outcomes and activity. Live channel activity and first-observation failure rate follow the selected range and Run purpose. Model, Mode, Channels, Station and Operator are disabled previews and are not applied to them. Other historical charts and sparklines stay fixed.'}</p>
+    <p id="overview-scope" className="preview-note">{liveKpiUnitTestTime ? 'Summary range/purpose: live tiles and panels follow the selected range and Run purpose unless they say otherwise. Model, Mode, Channels, Station and Operator apply to every live panel. The 31-day charts highlight the selected range, and the run activity card keeps its own window. Tiles marked Demo are synthetic.' : 'Summary range/purpose: counts, yields, outcomes and activity. Live channel activity and first-observation failure rate follow the selected range and Run purpose. Model, Mode, Channels, Station and Operator are disabled previews and are not applied to them. Other historical charts and sparklines stay fixed.'}</p>
     <section aria-label="Summary filters and global previews" aria-describedby="overview-scope" style={css("display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:14px")}>
       <SegmentedControl label="Time range" options={TIME_RANGES} value={state.range} onChange={range => setState(current => ({ ...current, range }))} size="summary" describedBy="overview-scope" />
       <span aria-hidden="true" style={css("width:1px;height:28px;background:var(--line)")}></span>
@@ -465,7 +465,8 @@ export default function Overview() {
           : <PreviewSelect style={css(FILTER_SELECT_STYLE)}><option >All stations</option><option >Station 1</option><option >Station 2</option><option >Station 3</option><option >Station 4</option></PreviewSelect>}
       </label>
       <label style={css("display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500")}>Operator
-        <PreviewSelect style={css("min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500")}><option >Anyone</option><option >Demo operator A</option><option >Demo operator B</option><option >Demo operator C</option></PreviewSelect>
+        {filterOptions ? <select aria-label="Operator filter" value={filters.operator ?? ''} onChange={event => setFilter('operator', event.target.value || null)} style={css("min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500")}><option value="">All operators</option>{filterOptions.operators.map(name => <option key={name} value={name}>{name}</option>)}</select>
+          : <PreviewSelect style={css("min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500")}><option >Anyone</option><option >Demo operator A</option><option >Demo operator B</option><option >Demo operator C</option></PreviewSelect>}
       </label>
       <div style={css("flex-basis:100%;height:0")} aria-hidden="true"></div>
       <div role="group" aria-label="Run purpose" aria-describedby="overview-scope" style={css("display:flex;flex-wrap:wrap;align-items:center;gap:6px")}>
@@ -482,9 +483,6 @@ export default function Overview() {
           </button>
         </Fragment>)}
       </div>
-      <label style={css("margin-left:auto;display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500")}>Analysis status
-        <PreviewSelect style={css("min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500")}><option >Included only</option><option >Included + pending</option><option >Everything, incl. voided and superseded</option></PreviewSelect>
-      </label>
     </section>
 
     <LiveRunActivityCard purposes={state.purp} onPurposeCountsChange={updateLivePurposeCounts} />

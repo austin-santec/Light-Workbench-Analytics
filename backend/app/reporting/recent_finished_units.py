@@ -14,8 +14,8 @@ from app.reporting.models import RecentFinishedUnitsQuery
 from app.reporting.unit_status import UNIT_STATUS_COHORT_CAP, UNIT_STATUS_RUN_CAP, _positive_int
 from app.reporting.unit_test_time import (
     FinishedUnitRecord,
-    build_latest_station_query,
-    parse_latest_stations,
+    build_latest_run_filters_query,
+    parse_latest_run_filters,
     read_finished_unit_cohort,
 )
 from app.schemas import RunPurpose
@@ -106,7 +106,9 @@ def build_recent_finished_unit_queries(
     unit_ids: Sequence[int], purposes: Sequence[str]
 ) -> tuple[tuple[str, tuple], tuple[str, tuple], tuple[str, tuple]]:
     return (
-        build_latest_station_query(unit_ids, tuple(RunPurpose(purpose) for purpose in purposes)),
+        build_latest_run_filters_query(
+            unit_ids, tuple(RunPurpose(purpose) for purpose in purposes)
+        ),
         _id_query(_FAILURES_SQL, unit_ids, purposes),
         _id_query(_REPLACEMENTS_SQL, unit_ids),
     )
@@ -232,7 +234,7 @@ def summarize_recent_finished_units(
     truncated = len(ordered) > RECENT_FINISHED_UNIT_CAP
     listed = ordered[:RECENT_FINISHED_UNIT_CAP]
     unit_ids = {record.unit_id for record in listed}
-    stations = parse_latest_stations(station_rows, unit_ids)
+    latest_run_filters = parse_latest_run_filters(station_rows, unit_ids)
     replacements = replacement_counts(replacement_rows, unit_ids)
     if failure_counts is None:
         failures, limits_incomplete = _failure_counts(
@@ -274,7 +276,11 @@ def summarize_recent_finished_units(
                 switch_model=record.switch_model,
                 wavelength_mode=record.wavelength_mode,
                 channel_count=record.channel_count,
-                station_number=stations.get(record.unit_id),
+                station_number=(
+                    None
+                    if record.unit_id not in latest_run_filters
+                    else latest_run_filters[record.unit_id].station
+                ),
                 finished_at_utc=record.finished_at_utc,
                 outcome=outcome,
                 replaced_channels=replaced,

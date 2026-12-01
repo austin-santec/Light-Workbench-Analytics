@@ -13,9 +13,9 @@ from app.reporting.models import UnitOutcomesWeeklyQuery
 from app.reporting.unit_status import UNIT_STATUS_COHORT_CAP, _positive_int
 from app.reporting.unit_test_time import (
     FinishedUnitRecord,
-    build_latest_station_query,
+    build_latest_run_filters_query,
     filter_finished_unit_records,
-    parse_latest_stations,
+    parse_latest_run_filters,
     read_finished_unit_cohort,
 )
 
@@ -183,9 +183,9 @@ def read_unit_outcomes_weekly(
         partial=True,
     )
     cohort = read_finished_unit_cohort(cursor, query, overall)
-    station_incomplete = False
-    stations: dict[int, int | None] = {}
-    if query.station is not None:
+    latest_run_incomplete = False
+    latest_run_filters = {}
+    if query.station is not None or query.operator is not None:
         station_unit_ids = tuple(
             record.unit_id
             for record in cohort.records
@@ -195,13 +195,13 @@ def read_unit_outcomes_weekly(
             and not record.outside_period
         )
         if station_unit_ids:
-            station_query = build_latest_station_query(station_unit_ids, query.purposes)
-            station_rows = cursor.execute(*station_query).fetchmany(UNIT_STATUS_COHORT_CAP + 1)
-            station_incomplete = len(station_rows) > UNIT_STATUS_COHORT_CAP
-            stations = parse_latest_stations(
-                station_rows[:UNIT_STATUS_COHORT_CAP], set(station_unit_ids)
+            latest_query = build_latest_run_filters_query(station_unit_ids, query.purposes)
+            latest_rows = cursor.execute(*latest_query).fetchmany(UNIT_STATUS_COHORT_CAP + 1)
+            latest_run_incomplete = len(latest_rows) > UNIT_STATUS_COHORT_CAP
+            latest_run_filters = parse_latest_run_filters(
+                latest_rows[:UNIT_STATUS_COHORT_CAP], set(station_unit_ids)
             )
-    records = filter_finished_unit_records(cohort.records, query, stations)
+    records = filter_finished_unit_records(cohort.records, query, latest_run_filters)
     eligible, _ = _eligible_records(records)
     passed_ids = tuple(record.unit_id for record in eligible if record.outcome == "passed")
     replacement_rows: Sequence[Sequence[object]] = ()
@@ -213,5 +213,5 @@ def read_unit_outcomes_weekly(
         records,
         boundaries,
         replacement_rows,
-        incomplete=cohort.incomplete or station_incomplete,
+        incomplete=cohort.incomplete or latest_run_incomplete,
     )

@@ -63,6 +63,7 @@ const filterEcho = (url, purpose) => {
     wavelength_mode: url.searchParams.get('wavelength_mode'),
     channel_count: number('channel_count'),
     station: number('station'),
+    operator: url.searchParams.get('operator'),
   };
 };
 const unitSearchFixture = url => {
@@ -84,6 +85,7 @@ const filterOptionsFixture = url => ({
   period: { key: 'last_30_days', start_utc: '2026-10-14T07:00:00Z', end_utc: '2026-11-13T08:00:00Z', partial: false },
   filters: { purpose: url.searchParams.getAll('purpose') },
   switch_models: ['DEMO-MODEL-A', 'DEMO-MODEL-B'], wavelength_modes: ['MM', 'SM'], channel_counts: [24, 48], stations: [1, 2],
+  operators: ['DEMO-OPERATOR-A', 'DEMO-OPERATOR-B'], operators_truncated: false,
   incomplete: false,
 });
 const sampleState = n => n === 0 ? 'no_data' : n < 10 ? 'small_sample' : 'ok';
@@ -1263,7 +1265,12 @@ try {
   assert.deepEqual(await modeSelect.locator('option').allTextContents(), ['SM + MM', 'MM', 'SM']);
   assert.deepEqual(await page.getByLabel('Station filter', { exact: true }).locator('option').allTextContents(), ['All stations', 'Station 1', 'Station 2']);
   assert.deepEqual(await page.getByLabel('Model filter', { exact: true }).locator('option').allTextContents(), ['All models', 'DEMO-MODEL-A', 'DEMO-MODEL-B']);
-  assert.equal(await page.locator('label', { hasText: /^Operator/ }).locator('select').isDisabled(), true);
+  const operatorSelect = page.getByLabel('Operator filter', { exact: true });
+  assert.deepEqual(await operatorSelect.locator('option').allTextContents(), ['All operators', 'DEMO-OPERATOR-A', 'DEMO-OPERATOR-B']);
+  await operatorSelect.selectOption('DEMO-OPERATOR-B');
+  await lastRequestsMatch({ operator: 'DEMO-OPERATOR-B' }, 'operator=DEMO-OPERATOR-B');
+  await operatorSelect.selectOption('');
+  await lastRequestsMatch({ operator: null }, 'no operator after reset');
   await modeSelect.selectOption('SM');
   await lastRequestsMatch({ wavelength_mode: 'SM', station: null }, 'wavelength_mode=SM');
   await page.getByLabel('Station filter', { exact: true }).selectOption('2');
@@ -1554,7 +1561,8 @@ try {
     await page.getByLabel('Run purpose filter', { exact: true }).selectOption('production_engineering');
     await page.getByLabel('Mode filter', { exact: true }).selectOption('SM');
     await page.getByLabel('Station filter', { exact: true }).selectOption('2');
-    await lastFailuresRequestsMatch({ purpose: 'production,engineering', wavelength_mode: 'SM', station: '2', switch_model: null }, 'purpose, mode and station');
+    await page.getByLabel('Operator filter', { exact: true }).selectOption('DEMO-OPERATOR-A');
+    await lastFailuresRequestsMatch({ purpose: 'production,engineering', wavelength_mode: 'SM', station: '2', operator: 'DEMO-OPERATOR-A', switch_model: null }, 'purpose, mode, station and operator');
     await page.getByText('Production + engineering units finished', { exact: false }).waitFor();
     const replacementBefore = replacementActivityRequests.length;
     await page.getByLabel('Model filter', { exact: true }).selectOption('DEMO-MODEL-A');
@@ -1566,8 +1574,9 @@ try {
     await page.getByLabel('Model filter', { exact: true }).selectOption('');
     await page.getByLabel('Mode filter', { exact: true }).selectOption('');
     await page.getByLabel('Station filter', { exact: true }).selectOption('');
+    await page.getByLabel('Operator filter', { exact: true }).selectOption('');
     await page.getByLabel('Run purpose filter', { exact: true }).selectOption('production');
-    await lastFailuresRequestsMatch({ purpose: 'production', wavelength_mode: null, station: null, switch_model: null }, 'the reset filters');
+    await lastFailuresRequestsMatch({ purpose: 'production', wavelength_mode: null, station: null, operator: null, switch_model: null }, 'the reset filters');
     check('Failures header Period, Run purpose and filters are live, stay in sync with the replacement range, and apply to every live panel');
   }
   await visit('/');
@@ -1739,6 +1748,10 @@ try {
     };
     await filterRow.getByLabel('Station filter', { exact: true }).selectOption('2');
     await lastSearchMatches({ q: null, station: '2', period: null, purpose: '' }, 'a station without a serial');
+    await filterRow.getByLabel('Operator filter', { exact: true }).selectOption('DEMO-OPERATOR-A');
+    await lastSearchMatches({ q: null, station: '2', operator: 'DEMO-OPERATOR-A' }, 'a station and operator without a serial');
+    await filterRow.getByLabel('Operator filter', { exact: true }).selectOption('');
+    await lastSearchMatches({ q: null, station: '2', operator: null }, 'the station without an operator');
     await page.getByRole('list', { name: 'Matching live units' }).getByText('DEMO-LIVE-001').waitFor();
     await page.getByText('Lists units with at least one run matching every filter', { exact: false }).waitFor();
     await filterRow.getByLabel('Period filter', { exact: true }).selectOption('this_week');
@@ -1944,6 +1957,21 @@ try {
     await savedViews.getByText('No saved views yet.').waitFor();
     await page.reload();
     await savedViews.getByText('No saved views yet.').waitFor();
+    await page.getByLabel('Operator filter', { exact: true }).selectOption('DEMO-OPERATOR-A');
+    await savedViews.getByRole('button', { name: 'Save current view' }).click();
+    const operatorView = savedViews.getByRole('button', { name: 'DEMO-OPERATOR-A · Last 30 days', exact: true });
+    await operatorView.and(page.locator('[aria-pressed="true"]')).waitFor();
+    await page.getByLabel('Operator filter', { exact: true }).selectOption('');
+    await operatorView.click();
+    assert.equal(await page.getByLabel('Operator filter', { exact: true }).inputValue(), 'DEMO-OPERATOR-A');
+    await page.evaluate(() => localStorage.setItem('lwa-saved-views', JSON.stringify([{ id: 'old-view', name: 'Older view · This week', range: 'week', purposes: ['production'], filters: { switch_model: null, wavelength_mode: null, channel_count: null, station: 1 } }])));
+    await page.reload();
+    await page.locator('h1').waitFor();
+    assert.deepEqual(await viewButtons(), ['Older view · This week']);
+    await page.getByLabel('Operator filter', { exact: true }).selectOption('DEMO-OPERATOR-B');
+    await savedViews.getByRole('button', { name: 'Older view · This week', exact: true }).click();
+    assert.equal(await page.getByLabel('Operator filter', { exact: true }).inputValue(), '');
+    assert.equal(await page.getByLabel('Station filter', { exact: true }).inputValue(), '1');
     await page.evaluate(() => localStorage.removeItem('lwa-saved-views'));
     check('Overview saved views apply range and filters, save the current view, delete samples, and persist across reloads');
   }

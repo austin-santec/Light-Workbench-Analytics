@@ -85,7 +85,7 @@ def unit_run_row(run_id=1, *, snapshot=None):
         run_id,
         datetime(2026, 11, 1, 12),
         datetime(2026, 11, 1, 13),
-        "DEMO operator",
+        "DEMO-OPERATOR-A",
         4,
         "SM",
         "DEMO band",
@@ -171,7 +171,7 @@ def _window():
                 None,
                 None,
                 None,
-                *(None,) * 8,
+                *(None,) * 10,
             ),
         ),
         (
@@ -184,28 +184,33 @@ def _window():
                 "engineering",
                 "engineering",
                 "engineering",
-                *(None,) * 8,
+                *(None,) * 10,
             ),
         ),
         (
             UnitSearchQuery(switch_model="OSX-150"),
             None,
-            (*(None,) * 12, "OSX-150", "OSX-150", *(None,) * 6),
+            (*(None,) * 12, "OSX-150", "OSX-150", *(None,) * 8),
         ),
         (
             UnitSearchQuery(wavelength_mode="MM"),
             None,
-            (*(None,) * 14, "MM", "MM", *(None,) * 4),
+            (*(None,) * 14, "MM", "MM", *(None,) * 6),
         ),
         (
             UnitSearchQuery(channel_count=48),
             None,
-            (*(None,) * 16, 48, 48, None, None),
+            (*(None,) * 16, 48, 48, *(None,) * 4),
         ),
         (
             UnitSearchQuery(station=2),
             None,
-            (*(None,) * 18, 2, 2),
+            (*(None,) * 18, 2, 2, None, None),
+        ),
+        (
+            UnitSearchQuery(operator="DEMO-OPERATOR-A"),
+            None,
+            (*(None,) * 20, "DEMO-OPERATOR-A", "DEMO-OPERATOR-A"),
         ),
     ],
 )
@@ -232,6 +237,7 @@ def test_combined_search_parameters_include_q_period_padded_purposes_and_shared_
         wavelength_mode="SM",
         channel_count=48,
         station=2,
+        operator="DEMO-OPERATOR-A",
     )
     assert unit_search_filter_parameters(query, _window()) == (
         "%DEMO~%~_%",
@@ -254,12 +260,14 @@ def test_combined_search_parameters_include_q_period_padded_purposes_and_shared_
         48,
         2,
         2,
+        "DEMO-OPERATOR-A",
+        "DEMO-OPERATOR-A",
     )
 
 
 def test_filtered_sql_requires_one_run_to_satisfy_every_filter_and_keeps_all_statuses():
     assert hashlib.sha256(SEARCH_UNITS_FILTERED_SQL.encode()).hexdigest() == (
-        "6b2cbb830c1e9cc587a2f470683804e31485170f83709c2c89bc3f14780489a0"
+        "271225599bf5fea5d4f6fc0cc1c4af7d1b680361216b08f7bac2fbe33f46a1b8"
     )
     matching_run_section = SEARCH_UNITS_FILTERED_SQL.split(
         "FROM dbo.IL_RUNS AS matching_run", maxsplit=1
@@ -270,6 +278,7 @@ def test_filtered_sql_requires_one_run_to_satisfy_every_filter_and_keeps_all_sta
         "matching_run.wavelength_mode",
         "matching_run.front_panel_channel_count",
         "matching_run.station_number",
+        "matching_run.tested_by",
         "matching_switch.switch_model",
     ):
         assert column in matching_run_section
@@ -278,7 +287,7 @@ def test_filtered_sql_requires_one_run_to_satisfy_every_filter_and_keeps_all_sta
     assert "COALESCE(matching_run" not in SEARCH_UNITS_FILTERED_SQL
     assert "analysis_status" not in SEARCH_UNITS_FILTERED_SQL
     assert "void_info_json" not in SEARCH_UNITS_FILTERED_SQL
-    assert SEARCH_UNITS_FILTERED_SQL.count("?") == 20
+    assert SEARCH_UNITS_FILTERED_SQL.count("?") == 22
 
 
 def test_unit_unknown_and_run_cap_with_strict_limit_parsing():
@@ -342,7 +351,7 @@ def test_loss_decimals_serialize_as_json_numbers_at_four_decimal_precision():
         wavelength_2_nm=1550,
         wavelength_2_il_db=Decimal("2.0000"),
         written_at_utc="2026-11-01T00:00:00Z",
-        written_by="DEMO operator",
+        written_by="DEMO-OPERATOR-A",
         is_current=True,
         classification="pass",
         classification_rule="strict >, run limit snapshot",
@@ -365,7 +374,7 @@ def test_channel_attempts_preserve_order_and_mark_only_view_choice_current():
             1550,
             Decimal("1.0000"),
             datetime(2026, 11, 1, 12),
-            "DEMO operator",
+            "DEMO-OPERATOR-A",
             0,
             "logical_channel",
         ),
@@ -379,7 +388,7 @@ def test_channel_attempts_preserve_order_and_mark_only_view_choice_current():
             1550,
             Decimal("1.0000"),
             datetime(2026, 11, 1, 13),
-            "DEMO operator",
+            "DEMO-OPERATOR-A",
             1,
             "logical_channel",
         ),
@@ -393,7 +402,7 @@ def test_channel_attempts_preserve_order_and_mark_only_view_choice_current():
             1550,
             Decimal("1.0000"),
             datetime(2026, 11, 1, 14),
-            "DEMO operator",
+            "DEMO-OPERATOR-A",
             1,
             "extra_candidate",
         ),
@@ -425,7 +434,7 @@ def test_channel_cap_sets_incomplete():
         1550,
         Decimal("1.0000"),
         datetime(2026, 11, 1),
-        "DEMO operator",
+        "DEMO-OPERATOR-A",
         1,
         "logical_channel",
     )
@@ -451,7 +460,7 @@ def hardware_results(*, channel_rows=None):
                 1,
                 51,
                 "DEMO reason",
-                "DEMO operator",
+                "DEMO-OPERATOR-A",
                 datetime(2026, 11, 2),
                 7,
                 200,
@@ -472,8 +481,8 @@ def hardware_results(*, channel_rows=None):
             )
         ],
         # SQL already projects the latest event per port.
-        SPARES_SQL: [(30, 52, "undesignated", "DEMO operator", datetime(2026, 11, 4))],
-        ANALYSES_SQL: [(100, 7, datetime(2026, 11, 5), "DEMO operator", "optimized")],
+        SPARES_SQL: [(30, 52, "undesignated", "DEMO-OPERATOR-A", datetime(2026, 11, 4))],
+        ANALYSES_SQL: [(100, 7, datetime(2026, 11, 5), "DEMO-OPERATOR-A", "optimized")],
         recommendation_sql: [
             (
                 200,
@@ -522,7 +531,7 @@ def test_hardware_used_flags_latest_spare_and_decimal_values():
             "spare_event_id": 30,
             "physical_port": 52,
             "action": "undesignated",
-            "recorded_by": "DEMO operator",
+            "recorded_by": "DEMO-OPERATOR-A",
             "recorded_at_utc": datetime(2026, 11, 4, tzinfo=UTC),
         }
     ]
@@ -679,6 +688,7 @@ def test_search_passes_trimmed_text_to_repository(application):
             "wavelength_mode": None,
             "channel_count": None,
             "station": None,
+            "operator": None,
         },
         "items": [],
         "has_more": False,
@@ -718,6 +728,7 @@ def test_filter_only_search_echoes_full_filter_and_shared_pacific_period(applica
         ("wavelength_mode", "SM"),
         ("channel_count", "48"),
         ("station", "2"),
+        ("operator", "DEMO-OPERATOR-A"),
     ]
     with TestClient(application) as client:
         response = client.get("/api/v1/units/search", params=params)
@@ -737,6 +748,7 @@ def test_filter_only_search_echoes_full_filter_and_shared_pacific_period(applica
             "wavelength_mode": "SM",
             "channel_count": 48,
             "station": 2,
+            "operator": "DEMO-OPERATOR-A",
         },
         "items": [],
         "has_more": False,
@@ -748,6 +760,7 @@ def test_filter_only_search_echoes_full_filter_and_shared_pacific_period(applica
         wavelength_mode="SM",
         channel_count=48,
         station=2,
+        operator="DEMO-OPERATOR-A",
     )
     assert repository.search_window == ActivityWindow(
         start_utc=datetime(2026, 11, 23, 8, tzinfo=UTC),

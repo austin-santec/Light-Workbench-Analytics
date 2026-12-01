@@ -419,6 +419,7 @@ def test_unit_test_time_response_rejects_inconsistent_finished_counts():
             "wavelength_mode": None,
             "channel_count": None,
             "station": None,
+            "operator": None,
         },
         "units": [
             {

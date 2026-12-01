@@ -41,6 +41,12 @@ function normalizedPurposes(purposes: readonly Purpose[]): Purpose[] {
   return PURPOSES.filter(purpose => purposes.includes(purpose));
 }
 
+// Views saved before the operator filter existed have no operator key; they load with operator unset.
+function withOperator(value: unknown): unknown {
+  if (!isRecord(value) || !isRecord(value.filters) || 'operator' in value.filters) return value;
+  return { ...value, filters: { ...value.filters, operator: null } };
+}
+
 function isSavedView(value: unknown): value is SavedView {
   if (!isRecord(value) || !isRecord(value.filters)) return false;
   const filters = value.filters;
@@ -55,6 +61,7 @@ function isSavedView(value: unknown): value is SavedView {
     && (filters.wavelength_mode === null || filters.wavelength_mode === 'SM' || filters.wavelength_mode === 'MM')
     && (filters.channel_count === null || typeof filters.channel_count === 'number')
     && (filters.station === null || typeof filters.station === 'number')
+    && (filters.operator === null || typeof filters.operator === 'string')
     && validReportFilters(filters as unknown as ReportFilters);
 }
 
@@ -65,7 +72,7 @@ export function readSavedViews(): SavedView[] {
     if (raw === null) return [...SAMPLE_VIEWS];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isSavedView).slice(0, SAVED_VIEWS_LIMIT)
+    return parsed.map(withOperator).filter(isSavedView).slice(0, SAVED_VIEWS_LIMIT)
       .map(view => ({ ...view, purposes: normalizedPurposes(view.purposes) }));
   } catch {
     return [...SAMPLE_VIEWS];
@@ -98,6 +105,7 @@ export function viewName(view: OverviewView): string {
     view.filters.wavelength_mode,
     view.filters.channel_count === null ? null : `${view.filters.channel_count} ch`,
     view.filters.station === null ? null : `Station ${view.filters.station}`,
+    view.filters.operator,
     purposes.length === 1 && purposes[0] === 'production' ? null
       : purposes.length === PURPOSES.length ? 'All purposes' : purposes.map(purpose => PURPOSE_LABEL[purpose]).join(' + '),
   ].filter((part): part is string => part !== null);

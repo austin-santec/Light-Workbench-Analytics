@@ -118,7 +118,7 @@ def test_rows_include_missing_duration_historical_replacement_failures_and_worst
     )
     result = summarize(
         records,
-        stations=((1, 2), (2, None)),
+        stations=((1, 2, "DEMO-OPERATOR-A"), (2, None, "DEMO-OPERATOR-B")),
         failures=(
             failure(1, 10, 1, "2.6", "1.0"),
             failure(1, 11, 1, "2.7", "1.0"),

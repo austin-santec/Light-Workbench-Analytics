@@ -485,9 +485,10 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
       <label>Mode<select aria-label="Mode filter" value={filters.wavelength_mode ?? ''} onChange={event => setFilter('wavelength_mode', event.target.value === 'SM' || event.target.value === 'MM' ? event.target.value : null)}><option value="">SM + MM</option>{filterOptions.wavelength_modes.map(mode => <option key={mode} value={mode}>{mode}</option>)}</select></label>
       <label>Channels<select aria-label="Channels filter" value={filters.channel_count ?? ''} onChange={event => setFilter('channel_count', event.target.value ? Number(event.target.value) : null)}><option value="">All</option>{filterOptions.channel_counts.map(count => <option key={count} value={count}>{count}</option>)}</select></label>
       <label>Station<select aria-label="Station filter" value={filters.station ?? ''} onChange={event => setFilter('station', event.target.value ? Number(event.target.value) : null)}><option value="">All stations</option>{filterOptions.stations.map(station => <option key={station} value={station}>Station {station}</option>)}</select></label>
+      <label>Operator<select aria-label="Operator filter" value={filters.operator ?? ''} onChange={event => setFilter('operator', event.target.value || null)}><option value="">All operators</option>{filterOptions.operators.map(name => <option key={name} value={name}>{name}</option>)}</select></label>
       <button type="button" onClick={clearFilters} disabled={!filtersActive}>Clear filters</button>
     </div>}
-    {filterOptions && filtersActive && <p className="preview-note">Lists units with at least one run matching every filter. Last run and run count cover the whole unit. Model, Mode, Channels and Station choices come from the last 30 days.</p>}
+    {filterOptions && filtersActive && <p className="preview-note">Lists units with at least one run matching every filter. Last run and run count cover the whole unit. Model, Mode, Channels, Station and Operator choices come from the last 30 days.</p>}
     <SearchResults state={searchState} runnable={searchRunnable} onOpen={openUnit} />
 
     {route.unitId === null && <section className="empty-state"><h1>Live unit lookup</h1><p>Search by a main-board or current/historical switch serial, or set filters to browse matching units, then open one.</p></section>}

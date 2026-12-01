@@ -82,10 +82,12 @@ def test_sql_reuses_shared_ctes_and_binds_the_thirty_day_window():
         None,
         None,
         None,
+        None,
+        None,
     )
     assert sql == STATION_SUMMARY_SQL and limits_sql == FAILURE_RATE_LIMITS_SQL
     assert params == (start, end, *filters) and limit_params == filters
-    assert sql.count("?") == len(params) == 16
+    assert sql.count("?") == len(params) == 18
     shared = FAILURE_RATE_PERIOD_SQL.split("candidate_runs AS (", 1)[1].split(
         "windowed_observations AS (", 1
     )[0]

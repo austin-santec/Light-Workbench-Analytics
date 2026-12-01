@@ -78,6 +78,7 @@ def test_parameter_order_window_binding_and_purpose_slots():
         wavelength_mode="SM",
         channel_count=36,
         station=2,
+        operator="DEMO-OPERATOR-A",
     )
     sql, params = build_recommendation_usage_query(query, boundaries)
     assert sql == RECOMMENDATION_USAGE_SQL
@@ -97,14 +98,16 @@ def test_parameter_order_window_binding_and_purpose_slots():
         36,
         2,
         2,
+        "DEMO-OPERATOR-A",
+        "DEMO-OPERATOR-A",
     )
-    assert sql.count("?") == len(params) == 15
+    assert sql.count("?") == len(params) == 17
 
 
 def test_sql_is_fixed_read_only_and_uses_distinct_ids_and_safe_json_rules():
     sql = RECOMMENDATION_USAGE_SQL
     assert hashlib.sha256(sql.encode()).hexdigest() == (
-        "1513da7ae1a28097d398aa0c093019e0458f1120ec7ed437647d7639c992b358"
+        "30e31e8231c62932c7e32f7cb7a3d769289e0a581b86905f8b10bceda0fff6ed"
     )
     assert "SELECT DISTINCT analysis_id" in sql
     assert "SELECT DISTINCT rr.recommendation_id" in sql
@@ -330,6 +333,7 @@ def test_not_connected_connected_and_sanitized_503(client, application):
                 ("wavelength_mode", "SM"),
                 ("channel_count", "36"),
                 ("station", "2"),
+                ("operator", "DEMO-OPERATOR-A"),
             ],
         )
     assert response.status_code == 200
@@ -341,6 +345,7 @@ def test_not_connected_connected_and_sanitized_503(client, application):
         "wavelength_mode": "SM",
         "channel_count": 36,
         "station": 2,
+        "operator": "DEMO-OPERATOR-A",
     }
     assert result.linked_share == "0.6667"
     assert result.avg_improvement_linked_db.value == "0.4250"

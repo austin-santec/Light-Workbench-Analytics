@@ -503,49 +503,35 @@ def test_openapi_matches_error_and_query_contracts(client):
     assert reporting["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
-    channel_activity = spec["paths"]["/api/v1/reporting/channel-activity"]["get"]
-    assert {parameter["name"] for parameter in channel_activity["parameters"]} == {
+    shared_filters = {
         "purpose",
         "wavelength_mode",
         "switch_model",
         "channel_count",
         "station",
+        "operator",
     }
+    channel_activity = spec["paths"]["/api/v1/reporting/channel-activity"]["get"]
+    assert {parameter["name"] for parameter in channel_activity["parameters"]} == shared_filters
     assert channel_activity["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     failure_rate = spec["paths"]["/api/v1/reporting/failure-rate"]["get"]
-    assert {parameter["name"] for parameter in failure_rate["parameters"]} == {
-        "purpose",
-        "wavelength_mode",
-        "switch_model",
-        "channel_count",
-        "station",
-    }
+    assert {parameter["name"] for parameter in failure_rate["parameters"]} == shared_filters
     assert failure_rate["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     failure_wavelengths = spec["paths"]["/api/v1/reporting/failure-wavelengths"]["get"]
-    assert {parameter["name"] for parameter in failure_wavelengths["parameters"]} == {
-        "period",
-        "purpose",
-        "switch_model",
-        "wavelength_mode",
-        "channel_count",
-        "station",
-    }
+    assert {parameter["name"] for parameter in failure_wavelengths["parameters"]} == (
+        shared_filters | {"period"}
+    )
     assert failure_wavelengths["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     failure_kpis = spec["paths"]["/api/v1/reporting/failure-kpis"]["get"]
-    assert {parameter["name"] for parameter in failure_kpis["parameters"]} == {
-        "period",
-        "purpose",
-        "switch_model",
-        "wavelength_mode",
-        "channel_count",
-        "station",
-    }
+    assert {parameter["name"] for parameter in failure_kpis["parameters"]} == (
+        shared_filters | {"period"}
+    )
     assert failure_kpis["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
@@ -557,70 +543,39 @@ def test_openapi_matches_error_and_query_contracts(client):
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     unit_status = spec["paths"]["/api/v1/reporting/unit-status"]["get"]
-    assert {parameter["name"] for parameter in unit_status["parameters"]} == {
-        "period",
-        "purpose",
-        "switch_model",
-        "wavelength_mode",
-        "channel_count",
-        "station",
-    }
+    assert {parameter["name"] for parameter in unit_status["parameters"]} == (
+        shared_filters | {"period"}
+    )
     assert unit_status["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     unit_test_time = spec["paths"]["/api/v1/reporting/unit-test-time"]["get"]
-    assert {parameter["name"] for parameter in unit_test_time["parameters"]} == {
-        "period",
-        "purpose",
-        "switch_model",
-        "wavelength_mode",
-        "channel_count",
-        "station",
-    }
+    assert {parameter["name"] for parameter in unit_test_time["parameters"]} == (
+        shared_filters | {"period"}
+    )
     assert unit_test_time["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     recent_finished = spec["paths"]["/api/v1/reporting/recent-finished-units"]["get"]
-    assert {parameter["name"] for parameter in recent_finished["parameters"]} == {
-        "period",
-        "purpose",
-        "switch_model",
-        "wavelength_mode",
-        "channel_count",
-        "station",
-    }
+    assert {parameter["name"] for parameter in recent_finished["parameters"]} == (
+        shared_filters | {"period"}
+    )
     assert recent_finished["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     unit_outcomes = spec["paths"]["/api/v1/reporting/unit-outcomes-weekly"]["get"]
-    assert {parameter["name"] for parameter in unit_outcomes["parameters"]} == {
-        "purpose",
-        "switch_model",
-        "wavelength_mode",
-        "channel_count",
-        "station",
-    }
+    assert {parameter["name"] for parameter in unit_outcomes["parameters"]} == shared_filters
     assert unit_outcomes["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     failure_concentration = spec["paths"]["/api/v1/reporting/failure-concentration"]["get"]
-    assert {parameter["name"] for parameter in failure_concentration["parameters"]} == {
-        "period",
-        "purpose",
-        "switch_model",
-        "wavelength_mode",
-        "channel_count",
-        "station",
-    }
+    assert {parameter["name"] for parameter in failure_concentration["parameters"]} == (
+        shared_filters | {"period"}
+    )
     recommendation_usage = spec["paths"]["/api/v1/reporting/recommendation-usage"]["get"]
-    assert {parameter["name"] for parameter in recommendation_usage["parameters"]} == {
-        "period",
-        "purpose",
-        "switch_model",
-        "wavelength_mode",
-        "channel_count",
-        "station",
-    }
+    assert {parameter["name"] for parameter in recommendation_usage["parameters"]} == (
+        shared_filters | {"period"}
+    )
     configuration = spec["paths"]["/api/v1/reporting/test-time-by-configuration"]["get"]
     assert {parameter["name"] for parameter in configuration["parameters"]} == {
         "started_from",
@@ -632,13 +587,7 @@ def test_openapi_matches_error_and_query_contracts(client):
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     unit_search = spec["paths"]["/api/v1/units/search"]["get"]
-    assert {parameter["name"] for parameter in unit_search["parameters"]} == {
-        "q",
-        "period",
-        "purpose",
-        "switch_model",
-        "wavelength_mode",
-        "channel_count",
-        "station",
-    }
+    assert {parameter["name"] for parameter in unit_search["parameters"]} == (
+        shared_filters | {"q", "period"}
+    )
     assert all(not parameter.get("required", False) for parameter in unit_search["parameters"])

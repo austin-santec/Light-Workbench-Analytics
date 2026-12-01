@@ -186,14 +186,12 @@ def validated_test_time_by_configuration_query(
 
 def validated_channel_activity_query(
     params: Annotated[ChannelActivityQueryParams, Query()],
+    request: Request,
 ) -> ChannelActivityQuery:
     try:
         return ChannelActivityQuery(
             purposes=tuple(params.purpose),
-            wavelength_mode=params.wavelength_mode,
-            switch_model=params.switch_model,
-            channel_count=params.channel_count,
-            station=params.station,
+            **_reporting_filter_values(params, request),
         )
     except ValidationError as exc:
         errors = [
@@ -218,10 +216,13 @@ def validated_replacement_activity_query(
 
 def validated_unit_status_query(
     params: Annotated[UnitStatusQueryParams, Query()],
+    request: Request,
 ) -> UnitStatusQuery:
     try:
         return UnitStatusQuery(
-            period=params.period, purposes=tuple(params.purpose), **_reporting_filter_values(params)
+            period=params.period,
+            purposes=tuple(params.purpose),
+            **_reporting_filter_values(params, request),
         )
     except ValidationError as exc:
         errors = [
@@ -233,10 +234,13 @@ def validated_unit_status_query(
 
 def validated_unit_test_time_query(
     params: Annotated[UnitTestTimeQueryParams, Query()],
+    request: Request,
 ) -> UnitTestTimeQuery:
     try:
         return UnitTestTimeQuery(
-            period=params.period, purposes=tuple(params.purpose), **_reporting_filter_values(params)
+            period=params.period,
+            purposes=tuple(params.purpose),
+            **_reporting_filter_values(params, request),
         )
     except ValidationError as exc:
         errors = [
@@ -248,10 +252,13 @@ def validated_unit_test_time_query(
 
 def validated_recent_finished_units_query(
     params: Annotated[RecentFinishedUnitsQueryParams, Query()],
+    request: Request,
 ) -> RecentFinishedUnitsQuery:
     try:
         return RecentFinishedUnitsQuery(
-            period=params.period, purposes=tuple(params.purpose), **_reporting_filter_values(params)
+            period=params.period,
+            purposes=tuple(params.purpose),
+            **_reporting_filter_values(params, request),
         )
     except ValidationError as exc:
         errors = [
@@ -263,10 +270,13 @@ def validated_recent_finished_units_query(
 
 def validated_failure_kpis_query(
     params: Annotated[FailureKpisQueryParams, Query()],
+    request: Request,
 ) -> FailureKpisQuery:
     try:
         return FailureKpisQuery(
-            period=params.period, purposes=tuple(params.purpose), **_reporting_filter_values(params)
+            period=params.period,
+            purposes=tuple(params.purpose),
+            **_reporting_filter_values(params, request),
         )
     except ValidationError as exc:
         errors = [
@@ -278,10 +288,11 @@ def validated_failure_kpis_query(
 
 def validated_unit_outcomes_weekly_query(
     params: Annotated[UnitOutcomesWeeklyQueryParams, Query()],
+    request: Request,
 ) -> UnitOutcomesWeeklyQuery:
     try:
         return UnitOutcomesWeeklyQuery(
-            purposes=tuple(params.purpose), **_reporting_filter_values(params)
+            purposes=tuple(params.purpose), **_reporting_filter_values(params, request)
         )
     except ValidationError as exc:
         errors = [
@@ -293,15 +304,13 @@ def validated_unit_outcomes_weekly_query(
 
 def validated_channel_failures_query(
     params: Annotated[ChannelFailuresQueryParams, Query()],
+    request: Request,
 ) -> ChannelFailuresQuery:
     try:
         return ChannelFailuresQuery(
             period=params.period,
             purposes=tuple(params.purpose),
-            wavelength_mode=params.wavelength_mode,
-            switch_model=params.switch_model,
-            channel_count=params.channel_count,
-            station=params.station,
+            **_reporting_filter_values(params, request),
         )
     except ValidationError as exc:
         errors = [
@@ -313,10 +322,13 @@ def validated_channel_failures_query(
 
 def validated_failure_concentration_query(
     params: Annotated[FailureConcentrationQueryParams, Query()],
+    request: Request,
 ) -> FailureConcentrationQuery:
     try:
         return FailureConcentrationQuery(
-            period=params.period, purposes=tuple(params.purpose), **_reporting_filter_values(params)
+            period=params.period,
+            purposes=tuple(params.purpose),
+            **_reporting_filter_values(params, request),
         )
     except ValidationError as exc:
         errors = [
@@ -328,10 +340,13 @@ def validated_failure_concentration_query(
 
 def validated_failure_wavelengths_query(
     params: Annotated[FailureWavelengthsQueryParams, Query()],
+    request: Request,
 ) -> FailureWavelengthsQuery:
     try:
         return FailureWavelengthsQuery(
-            period=params.period, purposes=tuple(params.purpose), **_reporting_filter_values(params)
+            period=params.period,
+            purposes=tuple(params.purpose),
+            **_reporting_filter_values(params, request),
         )
     except ValidationError as exc:
         errors = [
@@ -343,10 +358,13 @@ def validated_failure_wavelengths_query(
 
 def validated_station_summary_query(
     params: Annotated[StationSummaryQueryParams, Query()],
+    request: Request,
 ) -> StationSummaryQuery:
     try:
         return StationSummaryQuery(
-            period=params.period, purposes=tuple(params.purpose), **_reporting_filter_values(params)
+            period=params.period,
+            purposes=tuple(params.purpose),
+            **_reporting_filter_values(params, request),
         )
     except ValidationError as exc:
         errors = [
@@ -358,10 +376,13 @@ def validated_station_summary_query(
 
 def validated_recommendation_usage_query(
     params: Annotated[RecommendationUsageQueryParams, Query()],
+    request: Request,
 ) -> RecommendationUsageQuery:
     try:
         return RecommendationUsageQuery(
-            period=params.period, purposes=tuple(params.purpose), **_reporting_filter_values(params)
+            period=params.period,
+            purposes=tuple(params.purpose),
+            **_reporting_filter_values(params, request),
         )
     except ValidationError as exc:
         errors = [
@@ -375,12 +396,23 @@ def get_extracted_at_utc() -> datetime:
     return datetime.now(UTC)
 
 
-def _reporting_filter_values(params) -> dict[str, object]:
+def _reporting_filter_values(params, request: Request | None = None) -> dict[str, object]:
+    if request is not None and len(request.query_params.getlist("operator")) > 1:
+        raise RequestValidationError(
+            [
+                {
+                    "type": "multiple_argument_values",
+                    "loc": ("query", "operator"),
+                    "msg": "Operator must be supplied at most once",
+                }
+            ]
+        )
     return {
         "switch_model": params.switch_model,
         "wavelength_mode": params.wavelength_mode,
         "channel_count": params.channel_count,
         "station": params.station,
+        "operator": params.operator,
     }
 
 
@@ -403,16 +435,14 @@ def validated_filter_options_query(
 
 def validated_unit_search_query(
     params: Annotated[UnitSearchQueryParams, Query()],
+    request: Request,
 ) -> UnitSearchQuery:
     try:
         return UnitSearchQuery(
             q=params.q,
             period=params.period,
             purposes=None if params.purpose is None else tuple(params.purpose),
-            switch_model=params.switch_model,
-            wavelength_mode=params.wavelength_mode,
-            channel_count=params.channel_count,
-            station=params.station,
+            **_reporting_filter_values(params, request),
         )
     except ValidationError as exc:
         errors = [
@@ -624,6 +654,8 @@ def filter_options(
         wavelength_modes=list(metrics.wavelength_modes),
         channel_counts=list(metrics.channel_counts),
         stations=list(metrics.stations),
+        operators=list(metrics.operators),
+        operators_truncated=metrics.operators_truncated,
         incomplete=metrics.incomplete,
     )
 
@@ -726,6 +758,7 @@ def failure_rate(
             "wavelength_mode": query.wavelength_mode,
             "channel_count": query.channel_count,
             "station": query.station,
+            "operator": query.operator,
         },
         periods=periods,
         daily=daily,
@@ -1012,6 +1045,7 @@ def unit_status(
                 not in {
                     "wavelength_mode",
                     "station_number",
+                    "operator",
                     "effective_readings",
                     "fail_limit",
                 }
@@ -1215,6 +1249,7 @@ def search_units(
             wavelength_mode=query.wavelength_mode,
             channel_count=query.channel_count,
             station=query.station,
+            operator=query.operator,
         ),
         **result,
     )

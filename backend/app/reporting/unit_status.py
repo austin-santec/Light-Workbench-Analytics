@@ -71,7 +71,7 @@ _RUNS_PREFIX = f"""
 SELECT TOP ({UNIT_STATUS_RUN_CAP + 1}) r.run_id, r.assignment_id,
     r.run_started_at_utc, r.wavelength_mode, r.front_panel_channel_count,
     r.analysis_status, r.superseded_by_run_id, r.limit_snapshot_json,
-    r.station_number
+    r.station_number, r.tested_by
 FROM dbo.IL_RUNS AS r
 WHERE r.assignment_id IN ({{placeholders}})
 ORDER BY r.assignment_id, r.run_started_at_utc, r.run_id
@@ -162,6 +162,7 @@ class ProjectionRun:
     superseded_by_run_id: int | None
     limits: dict | None
     station_number: int | None = None
+    operator: str | None = None
 
 
 @dataclass(frozen=True)
@@ -229,6 +230,7 @@ class UnitStatusProjection:
     review_reasons: tuple[str, ...]
     wavelength_mode: str | None = None
     station_number: int | None = None
+    operator: str | None = None
     effective_readings: tuple[ProjectionMeasurement, ...] = ()
     fail_limit: Decimal | None = None
 
@@ -252,6 +254,7 @@ def filter_unit_status_projections(
             wavelength_mode=item.wavelength_mode,
             channel_count=item.channel_count,
             station=item.station_number,
+            operator=item.operator,
         )
     )
 
@@ -558,6 +561,7 @@ def project_unit_status(
         effective_readings=tuple(effective_readings),
         fail_limit=None if context.limits is None else context.limits["fail_above_db"],
         station_number=context.station_number,
+        operator=context.operator,
     )
 
 
@@ -604,8 +608,9 @@ def read_unit_status_projections(
     runs_by_assignment: dict[int, list[ProjectionRun]] = defaultdict(list)
     for row in run_rows:
         if (
-            len(row) != 9
+            len(row) != 10
             or row[3] not in {"SM", "MM"}
+            or not isinstance(row[9], str)
             or row[5]
             not in {
                 "pending",
@@ -627,6 +632,7 @@ def read_unit_status_projections(
                 superseded_by_run_id=_optional_positive_int(row[6]),
                 limits=_unit_status_limits(row[7], row[3]),
                 station_number=_optional_positive_int(row[8]),
+                operator=row[9],
             )
         )
 

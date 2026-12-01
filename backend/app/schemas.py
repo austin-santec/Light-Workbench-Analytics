@@ -26,6 +26,10 @@ JsonDecimal = Annotated[
     PlainSerializer(_decimal_json_number, return_type=float, when_used="json"),
 ]
 FourPlaceDecimalString = Annotated[str, StringConstraints(pattern=r"^-?\d+\.\d{4}$")]
+OperatorFilter = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+]
 
 
 class HealthResponse(BaseModel):
@@ -118,6 +122,7 @@ class ReportingFilterQueryParams(BaseModel):
     wavelength_mode: Literal["SM", "MM"] | None = None
     channel_count: int | None = None
     station: int | None = None
+    operator: OperatorFilter | None = None
 
 
 class ChannelActivityQueryParams(ReportingFilterQueryParams):
@@ -341,6 +346,7 @@ class ChannelActivityFilters(BaseModel):
     wavelength_mode: Literal["SM", "MM"] | None
     channel_count: int | None
     station: int | None
+    operator: str | None
 
 
 class ChannelActivityCountsResponse(BaseModel):
@@ -987,6 +993,8 @@ class FilterOptionsConnectedResponse(BaseModel):
     wavelength_modes: list[Literal["MM", "SM"]]
     channel_counts: list[int]
     stations: list[int]
+    operators: list[str]
+    operators_truncated: bool
     incomplete: bool
 
 
@@ -1004,6 +1012,7 @@ class UnitSearchQueryParams(BaseModel):
     wavelength_mode: Literal["SM", "MM"] | None = None
     channel_count: int | None = None
     station: int | None = None
+    operator: OperatorFilter | None = None
 
 
 class UnitSearchFilters(BaseModel):
@@ -1014,6 +1023,7 @@ class UnitSearchFilters(BaseModel):
     wavelength_mode: Literal["SM", "MM"] | None
     channel_count: int | None
     station: int | None
+    operator: str | None
 
 
 class UnitSearchItem(BaseModel):

@@ -7,23 +7,30 @@ export interface ReportFilters {
   wavelength_mode: 'SM' | 'MM' | null;
   channel_count: number | null;
   station: number | null;
+  operator: string | null;
 }
 
 export type ReportFilterEcho = { purpose: Purpose[] } & ReportFilters;
 
-export const NO_FILTERS: ReportFilters = { switch_model: null, wavelength_mode: null, channel_count: null, station: null };
+export const NO_FILTERS: ReportFilters = { switch_model: null, wavelength_mode: null, channel_count: null, station: null, operator: null };
 
-const FILTER_KEYS = ['switch_model', 'wavelength_mode', 'channel_count', 'station'] as const;
+const FILTER_KEYS = ['switch_model', 'wavelength_mode', 'channel_count', 'station', 'operator'] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Operator names are matched exactly as stored: 1–200 characters, no surrounding whitespace. */
+export function isOperatorName(value: unknown): value is string {
+  return typeof value === 'string' && value.length >= 1 && value.length <= 200 && value.trim() === value;
 }
 
 export function validReportFilters(value: ReportFilters): boolean {
   return (value.switch_model === null || (value.switch_model.length >= 1 && value.switch_model.length <= 30))
     && (value.wavelength_mode === null || value.wavelength_mode === 'SM' || value.wavelength_mode === 'MM')
     && (value.channel_count === null || (Number.isInteger(value.channel_count) && value.channel_count >= 1 && value.channel_count <= 200))
-    && (value.station === null || (Number.isInteger(value.station) && value.station >= 1));
+    && (value.station === null || (Number.isInteger(value.station) && value.station >= 1))
+    && (value.operator === null || isOperatorName(value.operator));
 }
 
 export function appendReportFilters(query: URLSearchParams, filters: ReportFilters): void {
@@ -31,6 +38,7 @@ export function appendReportFilters(query: URLSearchParams, filters: ReportFilte
   if (filters.wavelength_mode !== null) query.set('wavelength_mode', filters.wavelength_mode);
   if (filters.channel_count !== null) query.set('channel_count', String(filters.channel_count));
   if (filters.station !== null) query.set('station', String(filters.station));
+  if (filters.operator !== null) query.set('operator', filters.operator);
 }
 
 export function isReportFilterEcho(value: unknown): value is ReportFilterEcho {
@@ -45,7 +53,8 @@ export function isReportFilterEcho(value: unknown): value is ReportFilterEcho {
   if (!(value.switch_model === null || typeof value.switch_model === 'string')
     || !(value.wavelength_mode === null || typeof value.wavelength_mode === 'string')
     || !(value.channel_count === null || typeof value.channel_count === 'number')
-    || !(value.station === null || typeof value.station === 'number')) return false;
+    || !(value.station === null || typeof value.station === 'number')
+    || !(value.operator === null || typeof value.operator === 'string')) return false;
   return validReportFilters(value as unknown as ReportFilters);
 }
 

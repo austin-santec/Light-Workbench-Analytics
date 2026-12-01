@@ -74,6 +74,7 @@ def test_sql_binds_selected_period_and_preserves_shared_sql_text():
         wavelength_mode="SM",
         channel_count=36,
         station=2,
+        operator="DEMO-OPERATOR-A",
     )
     (sql, params), (limits_sql, limit_params) = build_failure_concentration_queries(
         query, boundaries
@@ -95,11 +96,13 @@ def test_sql_binds_selected_period_and_preserves_shared_sql_text():
         36,
         2,
         2,
+        "DEMO-OPERATOR-A",
+        "DEMO-OPERATOR-A",
     )
     assert sql == FAILURE_CONCENTRATION_SQL and limits_sql == FAILURE_RATE_LIMITS_SQL
     assert params == (*expected_filters, start, end)
     assert limit_params == expected_filters
-    assert sql.count("?") == len(params) == 16
+    assert sql.count("?") == len(params) == 18
     assert FIRST_OBSERVATION_CTES in sql
     assert "JOIN dbo.IL_MEASUREMENTS AS m ON m.measurement_id = f.measurement_id" in sql
     assert "m.physical_port" in sql
@@ -117,17 +120,17 @@ def test_sql_binds_selected_period_and_preserves_shared_sql_text():
         "FIRST_OBSERVATION_CTES": (
             "fad6bc803b49cf1a5670f30287178f074145a8f7c24467cfa6b960bc968e9114"
         ),
-        "CHANNEL_FAILURES_SQL": "69f9c53465ffa77f573cc6bd08656821d38ec7916137e10ba78db9b8fb984b85",
+        "CHANNEL_FAILURES_SQL": "825798e87a26cc115091a15218718c17320cd05af1f8498e7f3b976203a834ee",
         "FAILURE_CONCENTRATION_SQL": (
-            "bdcd425683b8e529c0498a33b0da0a25103015a3ab6aa4f564d9fedec11f2460"
+            "c33541f21407dcfa86400bc7c9552942c5f643c18c235191c86189c37f5a4fe8"
         ),
         "FAILURE_RATE_PERIOD_SQL": (
-            "d5462d9a6434a6f2224cb223e423abf92ebf89e86ede57687c42cc7fdded060e"
+            "bc74467f1de77dc5a3d00c5f18b9ac324e7f5a3f0b90c2fea314b1a54861cc31"
         ),
         "FAILURE_RATE_DAILY_SQL": (
-            "3d04c32ca9b35adb991abb01e40cf6d7da08406b0e857f92932d2ceb05a81be5"
+            "4a4e8ee515262fb9c7d24047c651e35b272c2590ec2ffc1c89b69ff5909db28f"
         ),
-        "STATION_SUMMARY_SQL": "f02c88a029f97fb1c9a8165f616efb6f84c98c9816228d32cd72505dbe0da8ce",
+        "STATION_SUMMARY_SQL": "37d48c6a4a5e792e33c2134e1dc28b12f63edcbd258e7e8d44f5569240eb8387",
     }
     actual = {
         name: hashlib.sha256(value.encode()).hexdigest()
@@ -337,6 +340,7 @@ def test_connected_contract_period_filters_and_order(application):
                 ("wavelength_mode", "SM"),
                 ("channel_count", "36"),
                 ("station", "2"),
+                ("operator", "DEMO-OPERATOR-A"),
             ],
         )
     assert response.status_code == 200
@@ -348,6 +352,7 @@ def test_connected_contract_period_filters_and_order(application):
         "wavelength_mode": "SM",
         "channel_count": 36,
         "station": 2,
+        "operator": "DEMO-OPERATOR-A",
     }
     assert [item.logical_channel for item in result.channels] == [1, 2, 3]
     assert [(item.physical_port, item.extra) for item in result.ports][-2:] == [

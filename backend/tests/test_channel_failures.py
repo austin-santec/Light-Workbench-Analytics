@@ -79,7 +79,7 @@ def test_sql_reuses_failure_rate_population_and_binds_the_selected_period():
     start, end = window.start_utc.replace(tzinfo=None), window.end_utc.replace(tzinfo=None)
     assert sql == CHANNEL_FAILURES_SQL and limits_sql == FAILURE_RATE_LIMITS_SQL
     assert injection not in sql and injection in params
-    assert sql.count("?") == len(params) == 16
+    assert sql.count("?") == len(params) == 18
     expected_filters = (
         start,
         end,
@@ -91,6 +91,8 @@ def test_sql_reuses_failure_rate_population_and_binds_the_selected_period():
         injection,
         "SM",
         "SM",
+        None,
+        None,
         None,
         None,
         None,

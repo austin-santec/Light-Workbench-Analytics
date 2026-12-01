@@ -20,6 +20,7 @@ from app.reporting.console_guard import StatementRejected, validate_console_stat
 from app.reporting.failure_kpis import FailureKpisMetrics, read_failure_kpis
 from app.reporting.filter_options import (
     FILTER_OPTION_CAP,
+    OPERATOR_OPTION_CAP,
     FilterOptionsMetrics,
     build_filter_options_query,
     summarize_filter_options,
@@ -1887,8 +1888,9 @@ class SqlServerReportingRepository:
         sql, params = build_filter_options_query(query, boundaries.periods["last_30_days"])
         with self._adapter.cursor() as cursor:
             self._preflight(cursor)
-            rows = cursor.execute(sql, params).fetchmany(4 * (FILTER_OPTION_CAP + 1) + 1)
-            if len(rows) > 4 * (FILTER_OPTION_CAP + 1):
+            row_cap = 4 * (FILTER_OPTION_CAP + 1) + OPERATOR_OPTION_CAP + 1
+            rows = cursor.execute(sql, params).fetchmany(row_cap + 1)
+            if len(rows) > row_cap:
                 raise ReportingError("schema_incompatible")
             return summarize_filter_options(rows)
 

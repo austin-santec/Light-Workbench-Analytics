@@ -32,9 +32,9 @@ from app.reporting.unit_status import (
 from app.schemas import RunPurpose
 
 _PURPOSE_SLOTS = 4
-_LATEST_STATION_SQL = f"""
+_LATEST_RUN_FILTERS_SQL = f"""
 WITH ranked_runs AS (
-    SELECT a.unit_id, r.station_number,
+    SELECT a.unit_id, r.station_number, r.tested_by,
         ROW_NUMBER() OVER (
             PARTITION BY a.unit_id
             ORDER BY r.run_started_at_utc DESC, r.run_id DESC
@@ -46,7 +46,7 @@ WITH ranked_runs AS (
         AND r.analysis_status NOT IN ('excluded', 'superseded')
         AND r.superseded_by_run_id IS NULL
 )
-SELECT TOP ({UNIT_STATUS_COHORT_CAP + 1}) unit_id, station_number
+SELECT TOP ({UNIT_STATUS_COHORT_CAP + 1}) unit_id, station_number, tested_by
 FROM ranked_runs
 WHERE run_rank = 1
 ORDER BY unit_id
@@ -185,7 +185,13 @@ class FinishedUnitCohort:
     incomplete: bool
 
 
-def build_latest_station_query(
+@dataclass(frozen=True)
+class LatestRunFilters:
+    station: int | None
+    operator: str | None
+
+
+def build_latest_run_filters_query(
     unit_ids: Sequence[int], purposes: Sequence[RunPurpose]
 ) -> tuple[str, tuple[object, ...]]:
     values = tuple(unit_ids)
@@ -194,29 +200,29 @@ def build_latest_station_query(
     purpose_values = [purpose.value for purpose in purposes]
     purpose_values.extend([purpose_values[-1]] * (_PURPOSE_SLOTS - len(purpose_values)))
     return (
-        _LATEST_STATION_SQL.format(placeholders=", ".join("?" for _ in values)),
+        _LATEST_RUN_FILTERS_SQL.format(placeholders=", ".join("?" for _ in values)),
         (*values, *purpose_values),
     )
 
 
-def parse_latest_stations(
+def parse_latest_run_filters(
     rows: Sequence[Sequence[object]], unit_ids: set[int]
-) -> dict[int, int | None]:
-    stations: dict[int, int | None] = {}
+) -> dict[int, LatestRunFilters]:
+    filters: dict[int, LatestRunFilters] = {}
     for row in rows:
-        if len(row) != 2:
+        if len(row) != 3 or not isinstance(row[2], str):
             raise ReportingError("schema_incompatible")
         unit_id = _positive_int(row[0])
-        if unit_id not in unit_ids or unit_id in stations:
+        if unit_id not in unit_ids or unit_id in filters:
             raise ReportingError("schema_incompatible")
-        stations[unit_id] = _optional_positive_int(row[1])
-    return stations
+        filters[unit_id] = LatestRunFilters(station=_optional_positive_int(row[1]), operator=row[2])
+    return filters
 
 
 def filter_finished_unit_records(
     records: Sequence[FinishedUnitRecord],
     query: UnitTestTimeQuery | UnitOutcomesWeeklyQuery,
-    stations: dict[int, int | None],
+    latest_run_filters: dict[int, LatestRunFilters],
 ) -> tuple[FinishedUnitRecord, ...]:
     return tuple(
         record
@@ -226,7 +232,16 @@ def filter_finished_unit_records(
             switch_model=record.switch_model,
             wavelength_mode=record.wavelength_mode,
             channel_count=record.channel_count,
-            station=stations.get(record.unit_id),
+            station=(
+                None
+                if record.unit_id not in latest_run_filters
+                else latest_run_filters[record.unit_id].station
+            ),
+            operator=(
+                None
+                if record.unit_id not in latest_run_filters
+                else latest_run_filters[record.unit_id].operator
+            ),
         )
     )
 
@@ -547,10 +562,10 @@ def read_finished_unit_cohort(
     records = summarize_finished_unit_cohort(
         cohorts, projections, timing_rows[:UNIT_STATUS_RUN_CAP], query, window
     )
-    station_incomplete = False
+    latest_run_incomplete = False
     if isinstance(query, UnitTestTimeQuery):
-        stations: dict[int, int | None] = {}
-        if query.station is not None:
+        latest_run_filters: dict[int, LatestRunFilters] = {}
+        if query.station is not None or query.operator is not None:
             eligible_ids = tuple(
                 record.unit_id
                 for record in records
@@ -560,16 +575,19 @@ def read_finished_unit_cohort(
                 and not record.outside_period
             )
             if eligible_ids:
-                station_sql = build_latest_station_query(eligible_ids, query.purposes)
-                station_rows = cursor.execute(*station_sql).fetchmany(UNIT_STATUS_COHORT_CAP + 1)
-                station_incomplete = len(station_rows) > UNIT_STATUS_COHORT_CAP
-                stations = parse_latest_stations(
-                    station_rows[:UNIT_STATUS_COHORT_CAP], set(eligible_ids)
+                latest_sql = build_latest_run_filters_query(eligible_ids, query.purposes)
+                latest_rows = cursor.execute(*latest_sql).fetchmany(UNIT_STATUS_COHORT_CAP + 1)
+                latest_run_incomplete = len(latest_rows) > UNIT_STATUS_COHORT_CAP
+                latest_run_filters = parse_latest_run_filters(
+                    latest_rows[:UNIT_STATUS_COHORT_CAP], set(eligible_ids)
                 )
-        records = filter_finished_unit_records(records, query, stations)
+        records = filter_finished_unit_records(records, query, latest_run_filters)
     return FinishedUnitCohort(
         records=records,
-        incomplete=incomplete or projection_incomplete or timing_incomplete or station_incomplete,
+        incomplete=incomplete
+        or projection_incomplete
+        or timing_incomplete
+        or latest_run_incomplete,
     )
 
 

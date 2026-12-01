@@ -1,5 +1,6 @@
 import type { Purpose } from '../../types';
 import { RUN_PURPOSES, RunActivityClientError } from './runActivity';
+import { isOperatorName } from './reportFilters';
 
 export interface FilterOptionsConnectedResponse {
   data_source: 'test_database';
@@ -12,6 +13,8 @@ export interface FilterOptionsConnectedResponse {
   wavelength_modes: ('SM' | 'MM')[];
   channel_counts: number[];
   stations: number[];
+  operators: string[];
+  operators_truncated: boolean;
   incomplete: boolean;
 }
 
@@ -51,20 +54,22 @@ const isStation = (item: unknown): item is number => Number.isInteger(item) && (
 export function isFilterOptionsConnectedResponse(value: unknown): value is FilterOptionsConnectedResponse {
   if (!isRecord(value) || !exactKeys(value, [
     'data_source', 'tls', 'extracted_at_utc', 'timezone', 'period', 'filters',
-    'switch_models', 'wavelength_modes', 'channel_counts', 'stations', 'incomplete',
+    'switch_models', 'wavelength_modes', 'channel_counts', 'stations', 'operators', 'operators_truncated', 'incomplete',
   ])) return false;
   if (value.data_source !== 'test_database'
     || !['verified', 'encrypted_unverified'].includes(value.tls as string)
     || !utcTimestamp(value.extracted_at_utc)
     || value.timezone !== 'America/Los_Angeles'
-    || typeof value.incomplete !== 'boolean') return false;
+    || typeof value.incomplete !== 'boolean'
+    || typeof value.operators_truncated !== 'boolean') return false;
   const period = value.period;
   if (!isRecord(period) || !exactKeys(period, ['key', 'start_utc', 'end_utc', 'partial'])
     || period.key !== 'last_30_days' || !utcTimestamp(period.start_utc) || !utcTimestamp(period.end_utc)
     || typeof period.partial !== 'boolean') return false;
   if (!isRecord(value.filters) || !exactKeys(value.filters, ['purpose']) || !validPurposes(value.filters.purpose)) return false;
   return ascending(value.switch_models, isModel) && ascending(value.wavelength_modes, isMode)
-    && ascending(value.channel_counts, isChannelCount) && ascending(value.stations, isStation);
+    && ascending(value.channel_counts, isChannelCount) && ascending(value.stations, isStation)
+    && Array.isArray(value.operators) && value.operators.length <= 200 && ascending(value.operators, isOperatorName);
 }
 
 export async function loadFilterOptions(purposes: readonly Purpose[], signal: AbortSignal): Promise<FilterOptionsResult> {

@@ -20,6 +20,7 @@ from app.reporting.unit_outcomes_weekly import (
 from app.reporting.unit_test_time import (
     FinishedUnitCohort,
     FinishedUnitRecord,
+    LatestRunFilters,
     filter_finished_unit_records,
 )
 from app.schemas import UnitOutcomesWeeklyConnectedResponse
@@ -181,6 +182,7 @@ def test_empty_finished_window_skips_replacement_query(monkeypatch):
         ("wavelength_mode", "SM"),
         ("channel_count", 36),
         ("station", 7),
+        ("operator", "DEMO-OPERATOR-A"),
     ],
 )
 def test_each_unit_filter_matches_context_and_null_never_matches(field, value):
@@ -192,16 +194,31 @@ def test_each_unit_filter_matches_context_and_null_never_matches(field, value):
         channel_count=None,
     )
     query = UnitOutcomesWeeklyQuery(**{field: value})
-    stations = {1: 7, 2: None} if field == "station" else {}
-    assert filter_finished_unit_records((matching, null_record), query, stations) == (matching,)
+    latest = (
+        {
+            1: LatestRunFilters(7, "DEMO-OPERATOR-A"),
+            2: LatestRunFilters(None, None),
+        }
+        if field in {"station", "operator"}
+        else {}
+    )
+    assert filter_finished_unit_records((matching, null_record), query, latest) == (matching,)
 
 
 def test_combined_unit_filters_and_unfiltered_identity():
     records = (record(1), record(2, wavelength_mode="MM"))
     combined = UnitOutcomesWeeklyQuery(
-        switch_model="DEMO-MODEL-A", wavelength_mode="SM", channel_count=36, station=7
+        switch_model="DEMO-MODEL-A",
+        wavelength_mode="SM",
+        channel_count=36,
+        station=7,
+        operator="DEMO-OPERATOR-A",
     )
-    assert filter_finished_unit_records(records, combined, {1: 7, 2: 7}) == (records[0],)
+    latest = {
+        1: LatestRunFilters(7, "DEMO-OPERATOR-A"),
+        2: LatestRunFilters(7, "DEMO-OPERATOR-A"),
+    }
+    assert filter_finished_unit_records(records, combined, latest) == (records[0],)
     assert filter_finished_unit_records(records, UnitOutcomesWeeklyQuery(), {}) == records
 
 
@@ -223,7 +240,14 @@ class RecordingCursor:
         return RowsResult(self.station_rows)
 
 
-def test_weekly_station_lookup_runs_only_when_station_filter_is_set(monkeypatch):
+@pytest.mark.parametrize(
+    "query",
+    [
+        UnitOutcomesWeeklyQuery(station=7),
+        UnitOutcomesWeeklyQuery(operator="DEMO-OPERATOR-A"),
+    ],
+)
+def test_weekly_latest_run_lookup_runs_only_when_station_or_operator_is_set(monkeypatch, query):
     finished = record(1, outcome="unrecoverable")
     monkeypatch.setattr(
         "app.reporting.unit_outcomes_weekly.read_finished_unit_cohort",
@@ -235,10 +259,8 @@ def test_weekly_station_lookup_runs_only_when_station_filter_is_set(monkeypatch)
     assert [item.unit_id for item in unfiltered.units] == [1]
     assert unfiltered_cursor.calls == []
 
-    filtered_cursor = RecordingCursor([(1, 7)])
-    filtered = read_unit_outcomes_weekly(
-        filtered_cursor, UnitOutcomesWeeklyQuery(station=7), BOUNDARIES
-    )
+    filtered_cursor = RecordingCursor([(1, 7, "DEMO-OPERATOR-A")])
+    filtered = read_unit_outcomes_weekly(filtered_cursor, query, BOUNDARIES)
     assert [item.unit_id for item in filtered.units] == [1]
     assert len(filtered_cursor.calls) == 1
     assert "ROW_NUMBER() OVER" in filtered_cursor.calls[0][0]
@@ -291,6 +313,7 @@ def test_not_connected_connected_and_sanitized_503(client, application):
         "wavelength_mode": "SM",
         "channel_count": 36,
         "station": 2,
+        "operator": None,
     }
     assert parsed.units[0].main_board_serial == "DEMO-UNIT-001"
     assert fake.calls[0][0].purposes == ("production",)

@@ -9,6 +9,7 @@ from app.reporting.channel_activity import compute_channel_activity_boundaries
 from app.reporting.filter_options import (
     FILTER_OPTION_CAP,
     FILTER_OPTIONS_SQL,
+    OPERATOR_OPTION_CAP,
     FilterOptionsMetrics,
     build_filter_options_query,
     summarize_filter_options,
@@ -35,10 +36,15 @@ def test_sql_is_one_bounded_parameterized_accepted_activity_read():
         "engineering",
     )
     assert sql.count(f"TOP ({FILTER_OPTION_CAP + 1})") == 4
-    assert sql.count("GROUP BY") == 4
+    assert sql.count(f"TOP ({OPERATOR_OPTION_CAP + 1})") == 1
+    assert sql.count("GROUP BY") == 5
     assert "m.measurement_role = 'logical_channel'" in sql
     assert "m.logical_channel <= r.front_panel_channel_count" in sql
     assert "SELECT DISTINCT r.run_id" in sql
+    assert "r.tested_by" in sql
+    assert "CONVERT(VARBINARY(400), r.tested_by) AS tested_by_bytes" in sql
+    assert "ORDER BY MIN(tested_by) COLLATE Latin1_General_100_BIN2" in sql
+    assert "LTRIM(RTRIM(tested_by)) <> ''" in sql
     assert "SELECT *" not in sql.upper()
     assert not re.search(
         r"\b(?:INSERT|UPDATE|DELETE|MERGE|CREATE|ALTER|DROP|EXEC|TRUNCATE|INTO)\b",
@@ -57,6 +63,8 @@ def test_summary_sorts_omits_nulls_and_accepts_empty():
         ("wavelength_mode", "MM"),
         ("switch_model", "OSX-150"),
         ("switch_model", "OSX-100"),
+        ("operator", "DEMO-OPERATOR-B"),
+        ("operator", "DEMO-OPERATOR-A"),
     ]
     result = summarize_filter_options(rows)
     assert result == FilterOptionsMetrics(
@@ -64,9 +72,11 @@ def test_summary_sorts_omits_nulls_and_accepts_empty():
         wavelength_modes=("MM", "SM"),
         channel_counts=(24, 48),
         stations=(1, 99),
+        operators=("DEMO-OPERATOR-A", "DEMO-OPERATOR-B"),
+        operators_truncated=False,
         incomplete=False,
     )
-    assert summarize_filter_options([]) == FilterOptionsMetrics((), (), (), (), False)
+    assert summarize_filter_options([]) == FilterOptionsMetrics((), (), (), (), (), False, False)
 
 
 def test_summary_overflow_sets_incomplete_and_caps_each_list():
@@ -75,6 +85,18 @@ def test_summary_overflow_sets_incomplete_and_caps_each_list():
     assert result.incomplete is True
     assert len(result.stations) == FILTER_OPTION_CAP
     assert list(result.stations) == sorted(result.stations)
+
+
+def test_operator_summary_has_independent_sorted_200_value_cap():
+    rows = [
+        ("operator", f"DEMO-OPERATOR-{value:03d}")
+        for value in range(OPERATOR_OPTION_CAP + 1, 0, -1)
+    ]
+    result = summarize_filter_options(rows)
+    assert result.incomplete is False
+    assert result.operators_truncated is True
+    assert len(result.operators) == OPERATOR_OPTION_CAP
+    assert list(result.operators) == sorted(result.operators)
 
 
 class FakeRepository:
@@ -95,7 +117,15 @@ def test_endpoint_not_connected_connected_validation_and_sanitized_503(client, a
     assert response.status_code == 200
     assert response.json() == {"data_source": "not_connected"}
 
-    metrics = FilterOptionsMetrics(("OSX-100",), ("MM", "SM"), (24, 48), (1, 99), False)
+    metrics = FilterOptionsMetrics(
+        ("OSX-100",),
+        ("MM", "SM"),
+        (24, 48),
+        (1, 99),
+        ("DEMO-OPERATOR-A",),
+        False,
+        False,
+    )
     fake = FakeRepository(metrics)
     application.dependency_overrides[get_reporting_access] = lambda: ReportingAccess(
         fake, "encrypted_unverified"
@@ -127,6 +157,8 @@ def test_endpoint_not_connected_connected_validation_and_sanitized_503(client, a
     assert body["wavelength_modes"] == ["MM", "SM"]
     assert body["channel_counts"] == [24, 48]
     assert body["stations"] == [1, 99]
+    assert body["operators"] == ["DEMO-OPERATOR-A"]
+    assert body["operators_truncated"] is False
     assert body["incomplete"] is False
 
     application.dependency_overrides[get_reporting_access] = lambda: ReportingAccess(

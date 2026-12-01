@@ -4,7 +4,7 @@ from typing import Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.schemas import RunPurpose
+from app.schemas import OperatorFilter, RunPurpose
 
 
 class CompletionStatus(StrEnum):
@@ -70,6 +70,7 @@ class ReportingFilterQuery(BaseModel):
     wavelength_mode: Literal["SM", "MM"] | None = None
     channel_count: int | None = Field(default=None, ge=1, le=200, strict=True)
     station: int | None = Field(default=None, ge=1, strict=True)
+    operator: OperatorFilter | None = None
 
 
 class UnitSearchQuery(ReportingFilterQuery):
@@ -104,6 +105,7 @@ class UnitSearchQuery(ReportingFilterQuery):
                 self.wavelength_mode,
                 self.channel_count,
                 self.station,
+                self.operator,
             )
         )
 
