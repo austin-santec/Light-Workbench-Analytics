@@ -28,19 +28,19 @@ const HISTOGRAM_RANGE_LABEL: Record<LiveReplacementRange, string> = {
   today: 'today', yesterday: 'yesterday', week: 'this week', month: 'in the last 30 days',
 };
 const PURPOSE_CHOICES = [
-  { key: 'production', label: 'Production', purposes: ['production'] },
-  { key: 'engineering', label: 'Engineering', purposes: ['engineering'] },
-  { key: 'production_engineering', label: 'Production + engineering', purposes: ['production', 'engineering'] },
-  { key: 'training', label: 'Training', purposes: ['training'] },
-  { key: 'calibration', label: 'Calibration', purposes: ['calibration'] },
-  { key: 'all', label: 'All purposes', purposes: ['production', 'engineering', 'training', 'calibration'] },
-] as const satisfies readonly { key: string; label: string; purposes: readonly Purpose[] }[];
+  { key: 'production', label: 'Production', option: 'Production', purposes: ['production'] },
+  { key: 'engineering', label: 'Engineering', option: 'Engineering', purposes: ['engineering'] },
+  { key: 'production_engineering', label: 'Production + engineering', option: 'Prod + eng', purposes: ['production', 'engineering'] },
+  { key: 'training', label: 'Training', option: 'Training', purposes: ['training'] },
+  { key: 'calibration', label: 'Calibration', option: 'Calibration', purposes: ['calibration'] },
+  { key: 'all', label: 'All purposes', option: 'All purposes', purposes: ['production', 'engineering', 'training', 'calibration'] },
+] as const satisfies readonly { key: string; label: string; option: string; purposes: readonly Purpose[] }[];
 type PurposeChoice = typeof PURPOSE_CHOICES[number]['key'];
 const PERIOD_CHOICES: { value: LiveReplacementRange; label: string }[] = [
   { value: 'month', label: 'Last 30 days' }, { value: 'week', label: 'This week' },
   { value: 'yesterday', label: 'Yesterday' }, { value: 'today', label: 'Today' },
 ];
-const HEADER_SELECT_STYLE = "min-height:44px;padding:0 10px;border-radius:9px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500";
+const HEADER_SELECT_STYLE = "min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500";
 const PACIFIC_DATE = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric' });
 const PACIFIC_YEAR = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric' });
 
@@ -270,39 +270,39 @@ export default function Failures() {
         <h1 style={css("margin:0;font-size:28px;line-height:1.15;font-weight:650;letter-spacing:-0.02em")}>Failures & replacements</h1>
         <p style={css("margin:0;font-size:13.5px;color:var(--muted);max-width:640px")}>How often channels fail, how many get swapped to extra ports, and why some units can't be recovered.</p>
       </div>
-      <div style={css("display:flex;flex-wrap:wrap;align-items:center;gap:8px")}>
-        <label style={css("display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500")}>Period
+      <PreviewButton type="button" style={css("min-height:40px;padding:0 14px;border-radius:9px;border:1px solid var(--line);background:var(--panel);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:8px")}>
+        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style={css("fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round")}><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg>
+        Export CSV
+      </PreviewButton>
+    </header>
+    <section aria-label="Failure filters" style={css("display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:14px")}>
+        <label title="Period" style={css("display:flex;align-items:center")}>
           {filterOptions ? <select aria-label="Period filter" value={liveRange} onChange={event => changeLiveRange(event.target.value as LiveReplacementRange)} style={css(HEADER_SELECT_STYLE)}>{PERIOD_CHOICES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
             : <PreviewSelect style={css(HEADER_SELECT_STYLE)}><option >Last 30 days</option><option >This week</option><option >Yesterday</option><option >Today</option></PreviewSelect>}
         </label>
-        <label style={css("display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500")}>Run purpose
-          {filterOptions ? <select aria-label="Run purpose filter" value={purposeChoice} onChange={event => changePurpose(event.target.value as PurposeChoice)} style={css(HEADER_SELECT_STYLE)}>{PURPOSE_CHOICES.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}</select>
-            : <PreviewSelect style={css(HEADER_SELECT_STYLE)}><option >Production</option><option >Engineering</option><option >Production + engineering</option><option >Training</option><option >Calibration</option><option >All purposes</option></PreviewSelect>}
+        <label title="Run purpose" style={css("display:flex;align-items:center")}>
+          {filterOptions ? <select aria-label="Run purpose filter" value={purposeChoice} onChange={event => changePurpose(event.target.value as PurposeChoice)} style={css(HEADER_SELECT_STYLE)}>{PURPOSE_CHOICES.map(item => <option key={item.key} value={item.key}>{item.option}</option>)}</select>
+            : <PreviewSelect style={css(HEADER_SELECT_STYLE)}><option >Production</option><option >Engineering</option><option >Prod + eng</option><option >Training</option><option >Calibration</option><option >All purposes</option></PreviewSelect>}
         </label>
-        <label style={css("display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500")}>Model
+        <label title="Model" style={css("display:flex;align-items:center")}>
           {filterOptions ? <select aria-label="Model filter" value={filters.switch_model ?? ''} onChange={event => setFilter('switch_model', event.target.value || null)} style={css(HEADER_SELECT_STYLE)}><option value="">All models</option>{filterOptions.switch_models.map(model => <option key={model} value={model}>{model}</option>)}</select>
             : <PreviewSelect style={css(HEADER_SELECT_STYLE)}><option >All models</option><option >OSX-150</option><option >OSX-100</option></PreviewSelect>}
         </label>
         {filterOptions && <>
-          <label style={css("display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500")}>Mode
+          <label title="Mode" style={css("display:flex;align-items:center")}>
             <select aria-label="Mode filter" value={filters.wavelength_mode ?? ''} onChange={event => setFilter('wavelength_mode', event.target.value === 'SM' || event.target.value === 'MM' ? event.target.value : null)} style={css(HEADER_SELECT_STYLE)}><option value="">SM + MM</option>{filterOptions.wavelength_modes.map(mode => <option key={mode} value={mode}>{mode}</option>)}</select>
           </label>
-          <label style={css("display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500")}>Channels
-            <select aria-label="Channels filter" value={filters.channel_count ?? ''} onChange={event => setFilter('channel_count', event.target.value ? Number(event.target.value) : null)} style={css(HEADER_SELECT_STYLE)}><option value="">All</option>{filterOptions.channel_counts.map(count => <option key={count} value={count}>{count}</option>)}</select>
+          <label title="Channels" style={css("display:flex;align-items:center")}>
+            <select aria-label="Channels filter" value={filters.channel_count ?? ''} onChange={event => setFilter('channel_count', event.target.value ? Number(event.target.value) : null)} style={css(HEADER_SELECT_STYLE)}><option value="">All channels</option>{filterOptions.channel_counts.map(count => <option key={count} value={count}>{count} channels</option>)}</select>
           </label>
-          <label style={css("display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500")}>Station
+          <label title="Station" style={css("display:flex;align-items:center")}>
             <select aria-label="Station filter" value={filters.station ?? ''} onChange={event => setFilter('station', event.target.value ? Number(event.target.value) : null)} style={css(HEADER_SELECT_STYLE)}><option value="">All stations</option>{filterOptions.stations.map(station => <option key={station} value={station}>Station {station}</option>)}</select>
           </label>
-          <label style={css("display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500")}>Operator
-            <select aria-label="Operator filter" value={filters.operator ?? ''} onChange={event => setFilter('operator', event.target.value || null)} style={css(HEADER_SELECT_STYLE)}><option value="">All operators</option>{filterOptions.operators.map(name => <option key={name} value={name}>{name}</option>)}</select>
+          <label title="Operator" style={css("display:flex;align-items:center")}>
+            <select aria-label="Operator filter" value={filters.operator ?? ''} onChange={event => setFilter('operator', event.target.value || null)} style={css(HEADER_SELECT_STYLE)}><option value="">All operators</option>{filterOptions.operators.map(name => <option key={name} value={name}>Operator {name}</option>)}</select>
           </label>
         </>}
-        <PreviewButton type="button" style={css("min-height:44px;padding:0 14px;border-radius:9px;border:1px solid var(--line);background:var(--panel);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:8px")}>
-          <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style={css("fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round")}><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg>
-          Export CSV
-        </PreviewButton>
-      </div>
-    </header>
+    </section>
 
     <LiveReplacementActivityPanel range={liveRange} onRangeChange={changeLiveRange} switchModel={filters.switch_model} />
 

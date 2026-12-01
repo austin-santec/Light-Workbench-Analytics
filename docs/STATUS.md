@@ -1,3 +1,9 @@
+# Failures filter bar on one line
+
+Updated December 1, 2026. Frontend only. The Failures header filters now sit in their own one-line **Failure filters** bar under the title instead of wrapping beside it; Export CSV (still a disabled preview) stays beside the title. Like Overview and Unit lookup, the outside labels are dropped (each select keeps its accessible name and a tooltip), options name themselves ("All channels", "48 channels", "Operator …"), the combined purpose option reads "Prod + eng" (panel text keeps "Production + engineering"), and controls are 40 px. At 1280 px the bar is one row, 58 px tall, under a 78 px title row; narrower screens wrap.
+
+Verification: typecheck, lint, build and `npm.cmd run test:browser` (**46 checks**, updated option text) passed. In the pane against the test database at 1280 px: one row; choosing Prod + eng and Station 2 sent `purpose=production,engineering` and `station=2` to the live panels and `failure-concentration` answered from the test database.
+
 # Unit lookup filter row on one line
 
 Updated December 1, 2026. Frontend only. The live Unit lookup filter row drops its outside labels like Overview (each select keeps its accessible name and a tooltip), uses self-describing options ("All channels", "48 channels", "Operator …"), shortens the combined purpose option to "Prod + eng" so the native select stays narrow, and labels the clear button "Clear" (accessible name "Clear filters"). Controls are 40 px instead of 44 px with 8 px gaps. At 1280 px the row is one line, 40 px tall; narrower screens wrap.

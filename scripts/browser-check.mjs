@@ -1573,7 +1573,9 @@ try {
     const periodSelect = page.getByLabel('Period filter', { exact: true });
     await periodSelect.waitFor();
     assert.deepEqual(await periodSelect.locator('option').allTextContents(), ['Last 30 days', 'This week', 'Yesterday', 'Today']);
-    assert.deepEqual(await page.getByLabel('Run purpose filter', { exact: true }).locator('option').allTextContents(), ['Production', 'Engineering', 'Production + engineering', 'Training', 'Calibration', 'All purposes']);
+    assert.deepEqual(await page.getByLabel('Run purpose filter', { exact: true }).locator('option').allTextContents(), ['Production', 'Engineering', 'Prod + eng', 'Training', 'Calibration', 'All purposes']);
+    assert.deepEqual(await page.getByLabel('Operator filter', { exact: true }).locator('option').allTextContents(), ['All operators', 'Operator DEMO-OPERATOR-A', 'Operator DEMO-OPERATOR-B']);
+    assert.equal(await page.getByRole('region', { name: 'Failure filters' }).count(), 1);
     assert.deepEqual(await page.getByLabel('Station filter', { exact: true }).locator('option').allTextContents(), ['All stations', 'Station 1', 'Station 2']);
     assert.equal(await page.getByRole('button', { name: /Export CSV/ }).isDisabled(), true);
     await periodSelect.selectOption('week');
