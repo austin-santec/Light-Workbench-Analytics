@@ -10,6 +10,7 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 const errors = [];
 const checks = [];
 let runActivityMode = 'not_connected';
+let unitSearchMode = 'not_connected';
 let unitStatusMode = 'values';
 let unitTestTimeMode = 'values';
 let unitOutcomesWeeklyMode = 'values';
@@ -62,6 +63,20 @@ const filterEcho = (url, purpose) => {
     wavelength_mode: url.searchParams.get('wavelength_mode'),
     channel_count: number('channel_count'),
     station: number('station'),
+  };
+};
+const unitSearchFixture = url => {
+  const purposes = url.searchParams.getAll('purpose');
+  const period = url.searchParams.get('period');
+  const echo = filterEcho(url, purposes.length ? purposes : null);
+  if (unitSearchMode === 'mismatched') echo.station = 99;
+  return {
+    data_source: 'test_database',
+    tls: 'verified',
+    items: [{ unit_id: 9001, main_board_serial: 'DEMO-LIVE-001', part_number: 'DEMO-PN', unit_model: 'DEMO-MODEL-A', current_switch_serial: 'DEMO-SW-LIVE', current_switch_model: 'DEMO-MODEL-A', last_run_started_at_utc: '2026-11-20T18:00:00Z', run_count: 3 }],
+    has_more: false,
+    period: period ? { key: period, start_utc: '2026-10-26T07:00:00Z', end_utc: '2026-11-25T08:00:00Z', partial: false } : null,
+    filters: echo,
   };
 };
 const filterOptionsFixture = url => ({
@@ -769,8 +784,9 @@ await page.route('**/api/v1/reporting/recommendation-usage?*', async route => {
   });
 });
 await page.route('**/api/v1/units/search?*', async route => {
-  unitSearchRequests.push(new URL(route.request().url()));
-  await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data_source: 'not_connected' }) });
+  const url = new URL(route.request().url());
+  unitSearchRequests.push(url);
+  await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(unitSearchMode === 'not_connected' ? { data_source: 'not_connected' } : unitSearchFixture(url)) });
 });
 await page.route('**/api/v1/query/schema', route => route.fulfill({
   status: 200,
@@ -1591,7 +1607,7 @@ try {
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
   await assertText(page.getByRole('region', { name: 'Key metrics' }), '8,184');
-  assert.equal(await page.getByRole('img', { name: /^Histogram of/ }).getAttribute('aria-label'), liveHistogramLabel);
+  await page.getByRole('img', { name: liveHistogramLabel, exact: true }).waitFor();
   assert.ok(unitTestTimeRequests.some(url => url.searchParams.get('period') === 'this_week' && url.searchParams.getAll('purpose').join(',') === 'production'));
   check('Skip link, keyboard range selection, visible focus, and restored production Q02 trend');
 
@@ -1691,6 +1707,51 @@ try {
   await assertText(page.getByRole('status').filter({ hasText: 'Live reporting is off' }), 'showing the synthetic demo unit');
   assert.ok(unitSearchRequests.some(url => url.searchParams.get('q') === 'DEMO-18793'));
   check('Unit demo fallback, wavelength control, lookup empty state, and example recovery');
+  {
+    const previousRunActivityMode = runActivityMode;
+    runActivityMode = 'connected';
+    unitSearchMode = 'connected';
+    await visit('/unit');
+    await page.getByRole('heading', { name: 'Live unit lookup' }).waitFor();
+    const filterRow = page.getByRole('group', { name: 'Unit search filters' });
+    await filterRow.waitFor();
+    assert.deepEqual(await filterRow.getByLabel('Period filter', { exact: true }).locator('option').allTextContents(), ['Any time', 'Last 30 days', 'This week', 'Yesterday', 'Today']);
+    assert.deepEqual(await filterRow.getByLabel('Run purpose filter', { exact: true }).locator('option').allTextContents(), ['All purposes', 'Production', 'Engineering', 'Production + engineering', 'Training', 'Calibration']);
+    assert.equal(await filterRow.getByRole('button', { name: 'Clear filters' }).isDisabled(), true);
+    const lastSearchMatches = async (expected, label) => {
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const last = unitSearchRequests.at(-1);
+        if (last && Object.entries(expected).every(([key, value]) => key === 'purpose'
+          ? last.searchParams.getAll('purpose').join(',') === value
+          : last.searchParams.get(key) === value)) return;
+        await page.waitForTimeout(50);
+      }
+      assert.fail(`unit search did not send ${label}`);
+    };
+    await filterRow.getByLabel('Station filter', { exact: true }).selectOption('2');
+    await lastSearchMatches({ q: null, station: '2', period: null, purpose: '' }, 'a station without a serial');
+    await page.getByRole('list', { name: 'Matching live units' }).getByText('DEMO-LIVE-001').waitFor();
+    await page.getByText('Lists units with at least one run matching every filter', { exact: false }).waitFor();
+    await filterRow.getByLabel('Period filter', { exact: true }).selectOption('this_week');
+    await filterRow.getByLabel('Run purpose filter', { exact: true }).selectOption('production_engineering');
+    await page.getByRole('searchbox', { name: 'Look up a live unit' }).fill('DEMO');
+    await lastSearchMatches({ q: 'DEMO', station: '2', period: 'this_week', purpose: 'production,engineering' }, 'serial, period, purpose and station');
+    await page.getByRole('list', { name: 'Matching live units' }).waitFor();
+    unitSearchMode = 'mismatched';
+    await filterRow.getByLabel('Model filter', { exact: true }).selectOption('DEMO-MODEL-A');
+    await page.getByRole('status').filter({ hasText: 'The live response was not recognized.' }).waitFor();
+    unitSearchMode = 'connected';
+    await filterRow.getByRole('button', { name: 'Clear filters' }).click();
+    await lastSearchMatches({ q: 'DEMO', station: null, period: null, switch_model: null, purpose: '' }, 'the cleared filters');
+    assert.deepEqual([...unitSearchRequests.at(-1).searchParams.keys()], ['q']);
+    await page.getByRole('list', { name: 'Matching live units' }).waitFor();
+    assert.equal(await filterRow.getByRole('button', { name: 'Clear filters' }).isDisabled(), true);
+    await page.getByRole('searchbox', { name: 'Look up a live unit' }).fill('');
+    await page.getByText('Enter at least 2 characters of a main-board or switch serial, or set a filter.').waitFor();
+    unitSearchMode = 'not_connected';
+    runActivityMode = previousRunActivityMode;
+    check('Live unit search filters browse without a serial, combine with a serial, reject mismatched echoes, and clear back to a serial-only search');
+  }
 
   await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Failures & replacements' }).click();
   const restoredLiveHistogram = failureHistogramPanel();

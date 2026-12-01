@@ -1,4 +1,5 @@
 import type { Purpose } from '../../types';
+import { appendReportFilters, isReportFilterEcho, NO_FILTERS, type ReportFilters } from './reportFilters';
 
 export const COMPLETION_STATUSES = ['in_progress', 'complete', 'stopped', 'failed'] as const;
 export const ANALYSIS_STATUSES = ['pending', 'included', 'excluded', 'superseded'] as const;
@@ -23,11 +24,29 @@ export interface UnitSearchItem {
   run_count: number;
 }
 
+export const UNIT_SEARCH_PERIODS = ['today', 'yesterday', 'this_week', 'last_30_days'] as const;
+export type UnitSearchPeriodKey = typeof UNIT_SEARCH_PERIODS[number];
+
+/** Optional unit-search filters. A unit matches when one of its runs satisfies every set value. */
+export interface UnitSearchFilters {
+  period: UnitSearchPeriodKey | null;
+  purposes: readonly Purpose[] | null;
+  filters: ReportFilters;
+}
+
+export const NO_UNIT_SEARCH_FILTERS: UnitSearchFilters = { period: null, purposes: null, filters: NO_FILTERS };
+
+export function unitSearchFiltersActive(search: UnitSearchFilters): boolean {
+  return search.period !== null || search.purposes !== null || Object.values(search.filters).some(value => value !== null);
+}
+
 export interface UnitSearchConnectedResponse {
   data_source: 'test_database';
   tls: TlsState;
   items: UnitSearchItem[];
   has_more: boolean;
+  period: { key: UnitSearchPeriodKey; start_utc: string; end_utc: string; partial: boolean } | null;
+  filters: { purpose: Purpose[] | null } & ReportFilters;
 }
 
 export interface UnitDetail {
@@ -261,9 +280,33 @@ function isUnitSearchItem(value: unknown): value is UnitSearchItem {
     && isNullableUtcTimestamp(value.last_run_started_at_utc) && isNonnegativeInteger(value.run_count);
 }
 
+function isUnitSearchPeriod(value: unknown): value is UnitSearchConnectedResponse['period'] {
+  if (value === null) return true;
+  return isRecord(value) && hasExactKeys(value, ['key', 'start_utc', 'end_utc', 'partial'])
+    && UNIT_SEARCH_PERIODS.includes(value.key as UnitSearchPeriodKey) && isUtcTimestamp(value.start_utc) && isUtcTimestamp(value.end_utc)
+    && Date.parse(value.start_utc) < Date.parse(value.end_utc) && isBoolean(value.partial);
+}
+
+function isUnitSearchFilterEcho(value: unknown): value is UnitSearchConnectedResponse['filters'] {
+  if (!isRecord(value)) return false;
+  // A null purpose means any purpose; validate the rest with the shared echo guard.
+  return value.purpose === null ? isReportFilterEcho({ ...value, purpose: ['production'] }) : isReportFilterEcho(value);
+}
+
 function isUnitSearchResponse(value: unknown): value is UnitSearchConnectedResponse {
-  return isRecord(value) && hasExactKeys(value, ['data_source', 'tls', 'items', 'has_more']) && isEnvelope(value)
-    && isArrayOf(value.items, isUnitSearchItem) && isBoolean(value.has_more);
+  return isRecord(value) && hasExactKeys(value, ['data_source', 'tls', 'items', 'has_more', 'period', 'filters']) && isEnvelope(value)
+    && isArrayOf(value.items, isUnitSearchItem) && isBoolean(value.has_more)
+    && isUnitSearchPeriod(value.period) && isUnitSearchFilterEcho(value.filters);
+}
+
+function unitSearchEchoMatches(body: UnitSearchConnectedResponse, search: UnitSearchFilters): boolean {
+  const purposes = body.filters.purpose;
+  const purposeMatches = search.purposes === null
+    ? purposes === null
+    : purposes !== null && purposes.length === search.purposes.length && purposes.every((purpose, index) => purpose === search.purposes?.[index]);
+  return purposeMatches
+    && (body.period?.key ?? null) === search.period
+    && (Object.keys(NO_FILTERS) as (keyof ReportFilters)[]).every(key => body.filters[key] === search.filters[key]);
 }
 
 function isUnitDetail(value: unknown): value is UnitDetail {
@@ -403,9 +446,20 @@ async function request<T>(path: string, signal: AbortSignal, guard: (value: unkn
   return body;
 }
 
-export function searchUnits(text: string, signal: AbortSignal): Promise<LookupResponse<UnitSearchConnectedResponse>> {
-  const query = new URLSearchParams({ q: text.trim() });
-  return request(`/api/v1/units/search?${query}`, signal, isUnitSearchResponse);
+export async function searchUnits(
+  text: string,
+  signal: AbortSignal,
+  search: UnitSearchFilters = NO_UNIT_SEARCH_FILTERS,
+): Promise<LookupResponse<UnitSearchConnectedResponse>> {
+  const query = new URLSearchParams();
+  const trimmed = text.trim();
+  if (trimmed) query.set('q', trimmed);
+  if (search.period !== null) query.set('period', search.period);
+  search.purposes?.forEach(purpose => query.append('purpose', purpose));
+  appendReportFilters(query, search.filters);
+  const result = await request(`/api/v1/units/search?${query}`, signal, isUnitSearchResponse);
+  if (result.data_source === 'test_database' && !unitSearchEchoMatches(result, search)) throw new UnitLookupClientError('invalid_response');
+  return result;
 }
 
 export async function loadUnitDetail(unitId: number, signal: AbortSignal): Promise<LookupResponse<UnitDetailConnectedResponse>> {

@@ -631,3 +631,14 @@ def test_openapi_matches_error_and_query_contracts(client):
     assert configuration["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
+    unit_search = spec["paths"]["/api/v1/units/search"]["get"]
+    assert {parameter["name"] for parameter in unit_search["parameters"]} == {
+        "q",
+        "period",
+        "purpose",
+        "switch_model",
+        "wavelength_mode",
+        "channel_count",
+        "station",
+    }
+    assert all(not parameter.get("required", False) for parameter in unit_search["parameters"])

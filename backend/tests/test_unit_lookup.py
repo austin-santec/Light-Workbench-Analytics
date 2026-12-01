@@ -1,5 +1,6 @@
 """Offline unit lookup tests. No test opens a database connection."""
 
+import hashlib
 import json
 import re
 from datetime import UTC, datetime
@@ -8,8 +9,10 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api import ReportingAccess, get_reporting_access
+from app.api import ReportingAccess, get_extracted_at_utc, get_reporting_access
 from app.reporting.adapter import ReportingError
+from app.reporting.channel_activity import ActivityWindow
+from app.reporting.models import UnitSearchQuery
 from app.reporting.unit_lookup import (
     ANALYSES_SQL,
     ASSIGNMENT_SQL,
@@ -20,6 +23,7 @@ from app.reporting.unit_lookup import (
     RUN_CHANNEL_ROW_CAP,
     RUN_CHANNELS_SQL,
     RUN_SQL,
+    SEARCH_UNITS_FILTERED_SQL,
     SEARCH_UNITS_SQL,
     SPARES_SQL,
     UNIT_ASSIGNMENTS_SQL,
@@ -35,6 +39,7 @@ from app.reporting.unit_lookup import (
     get_unit_detail,
     parse_limit_snapshot,
     search_units,
+    unit_search_filter_parameters,
 )
 from app.schemas import ChannelAttempt
 
@@ -123,12 +128,157 @@ def test_search_escapes_like_metacharacters_and_caps_at_twenty():
         for index in range(1, UNIT_SEARCH_LIMIT + 2)
     ]
     cursor = ScriptedCursor({SEARCH_UNITS_SQL: rows})
-    result = search_units(cursor, text)
+    result = search_units(cursor, UnitSearchQuery(q=text))
     assert len(result["items"]) == UNIT_SEARCH_LIMIT
     assert result["has_more"] is True
     assert cursor.calls == [(SEARCH_UNITS_SQL, (pattern, pattern))]
     assert SEARCH_UNITS_SQL.count("?") == 2
     assert "TOP (21)" in SEARCH_UNITS_SQL and "ESCAPE '~'" in SEARCH_UNITS_SQL
+
+
+def test_unfiltered_search_sql_and_parameters_remain_exactly_unchanged():
+    expected_hash = "b8adbb7a4a03f827101676492726d918899d1f720094e97576fe71188af36b6c"
+    assert hashlib.sha256(SEARCH_UNITS_SQL.encode()).hexdigest() == expected_hash
+    cursor = ScriptedCursor({SEARCH_UNITS_SQL: []})
+    search_units(cursor, UnitSearchQuery(q="DEMO"))
+    assert cursor.calls == [(SEARCH_UNITS_SQL, ("%DEMO%", "%DEMO%"))]
+
+
+def _window():
+    return ActivityWindow(
+        start_utc=datetime(2026, 11, 1, 7, tzinfo=UTC),
+        end_utc=datetime(2026, 11, 2, 8, tzinfo=UTC),
+        partial=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("query", "window", "expected"),
+    [
+        (
+            UnitSearchQuery(period="yesterday"),
+            _window(),
+            (
+                None,
+                None,
+                None,
+                datetime(2026, 11, 1, 7),
+                datetime(2026, 11, 1, 7),
+                datetime(2026, 11, 2, 8),
+                datetime(2026, 11, 2, 8),
+                None,
+                None,
+                None,
+                None,
+                None,
+                *(None,) * 8,
+            ),
+        ),
+        (
+            UnitSearchQuery(purposes=("engineering",)),
+            None,
+            (
+                *(None,) * 7,
+                "engineering",
+                "engineering",
+                "engineering",
+                "engineering",
+                "engineering",
+                *(None,) * 8,
+            ),
+        ),
+        (
+            UnitSearchQuery(switch_model="OSX-150"),
+            None,
+            (*(None,) * 12, "OSX-150", "OSX-150", *(None,) * 6),
+        ),
+        (
+            UnitSearchQuery(wavelength_mode="MM"),
+            None,
+            (*(None,) * 14, "MM", "MM", *(None,) * 4),
+        ),
+        (
+            UnitSearchQuery(channel_count=48),
+            None,
+            (*(None,) * 16, 48, 48, None, None),
+        ),
+        (
+            UnitSearchQuery(station=2),
+            None,
+            (*(None,) * 18, 2, 2),
+        ),
+    ],
+)
+def test_each_unit_search_filter_has_fixed_bound_parameters(query, window, expected):
+    assert unit_search_filter_parameters(query, window) == expected
+    cursor = ScriptedCursor({SEARCH_UNITS_FILTERED_SQL: []})
+    search_units(cursor, query, window)
+    assert cursor.calls == [(SEARCH_UNITS_FILTERED_SQL, expected)]
+    query_with_q = UnitSearchQuery.model_validate(query.model_dump() | {"q": "DEMO"})
+    assert unit_search_filter_parameters(query_with_q, window) == (
+        "%DEMO%",
+        "%DEMO%",
+        "%DEMO%",
+        *expected[3:],
+    )
+
+
+def test_combined_search_parameters_include_q_period_padded_purposes_and_shared_filters():
+    query = UnitSearchQuery(
+        q=" DEMO%_ ",
+        period="yesterday",
+        purposes=("production", "engineering"),
+        switch_model="OSX-150",
+        wavelength_mode="SM",
+        channel_count=48,
+        station=2,
+    )
+    assert unit_search_filter_parameters(query, _window()) == (
+        "%DEMO~%~_%",
+        "%DEMO~%~_%",
+        "%DEMO~%~_%",
+        datetime(2026, 11, 1, 7),
+        datetime(2026, 11, 1, 7),
+        datetime(2026, 11, 2, 8),
+        datetime(2026, 11, 2, 8),
+        "production",
+        "production",
+        "engineering",
+        "engineering",
+        "engineering",
+        "OSX-150",
+        "OSX-150",
+        "SM",
+        "SM",
+        48,
+        48,
+        2,
+        2,
+    )
+
+
+def test_filtered_sql_requires_one_run_to_satisfy_every_filter_and_keeps_all_statuses():
+    assert hashlib.sha256(SEARCH_UNITS_FILTERED_SQL.encode()).hexdigest() == (
+        "6b2cbb830c1e9cc587a2f470683804e31485170f83709c2c89bc3f14780489a0"
+    )
+    matching_run_section = SEARCH_UNITS_FILTERED_SQL.split(
+        "FROM dbo.IL_RUNS AS matching_run", maxsplit=1
+    )[1]
+    for column in (
+        "matching_run.run_started_at_utc",
+        "matching_run.run_purpose",
+        "matching_run.wavelength_mode",
+        "matching_run.front_panel_channel_count",
+        "matching_run.station_number",
+        "matching_switch.switch_model",
+    ):
+        assert column in matching_run_section
+    assert "matching_assignment.assignment_id = matching_run.assignment_id" in matching_run_section
+    assert SEARCH_UNITS_FILTERED_SQL.count("FROM dbo.IL_RUNS AS matching_run") == 1
+    assert "COALESCE(matching_run" not in SEARCH_UNITS_FILTERED_SQL
+    assert "analysis_status" not in SEARCH_UNITS_FILTERED_SQL
+    assert "void_info_json" not in SEARCH_UNITS_FILTERED_SQL
+    assert SEARCH_UNITS_FILTERED_SQL.count("?") == 20
 
 
 def test_unit_unknown_and_run_cap_with_strict_limit_parsing():
@@ -394,6 +544,7 @@ def test_every_lookup_statement_is_fixed_read_only_and_explicitly_projected():
     assert recommendation_sql.count("?") == 2
     for sql in (
         SEARCH_UNITS_SQL,
+        SEARCH_UNITS_FILTERED_SQL,
         UNIT_SQL,
         UNIT_ASSIGNMENTS_SQL,
         UNIT_RUNS_SQL,
@@ -420,17 +571,19 @@ def test_every_lookup_statement_is_fixed_read_only_and_explicitly_projected():
 class FakeLookupRepository:
     def __init__(self, *, error=None):
         self.error = error
-        self.search_text = None
+        self.search_query = None
+        self.search_window = None
 
     def _result(self):
         if self.error:
             raise self.error
         return None
 
-    def search_units(self, text):
+    def search_units(self, query, window):
         if self.error:
             raise self.error
-        self.search_text = text
+        self.search_query = query
+        self.search_window = window
         return {"items": [], "has_more": False}
 
     def get_unit_detail(self, _unit_id):
@@ -519,7 +672,91 @@ def test_search_passes_trimmed_text_to_repository(application):
     assert response.json() == {
         "data_source": "test_database",
         "tls": "verified",
+        "period": None,
+        "filters": {
+            "purpose": None,
+            "switch_model": None,
+            "wavelength_mode": None,
+            "channel_count": None,
+            "station": None,
+        },
         "items": [],
         "has_more": False,
     }
-    assert repository.search_text == "DEMO"
+    assert repository.search_query == UnitSearchQuery(q="DEMO")
+    assert repository.search_window is None
+
+
+def test_search_requires_q_or_filter_and_rejects_short_q_even_with_filter(client):
+    assert client.get("/api/v1/units/search").status_code == 422
+    response = client.get("/api/v1/units/search", params={"q": "x", "station": 2})
+    assert response.status_code == 422
+    assert "x" not in response.text
+
+
+def test_search_rejects_duplicate_purposes_and_unknown_parameters(client):
+    duplicate = client.get(
+        "/api/v1/units/search",
+        params=[("purpose", "production"), ("purpose", "production")],
+    )
+    assert duplicate.status_code == 422
+    assert client.get("/api/v1/units/search?station=2&unknown=value").status_code == 422
+
+
+def test_filter_only_search_echoes_full_filter_and_shared_pacific_period(application):
+    repository = FakeLookupRepository()
+    extracted_at = datetime(2026, 11, 25, 20, 15, 30, 123456, tzinfo=UTC)
+    application.dependency_overrides[get_reporting_access] = lambda: ReportingAccess(
+        repository=repository, tls="verified"
+    )
+    application.dependency_overrides[get_extracted_at_utc] = lambda: extracted_at
+    params = [
+        ("period", "this_week"),
+        ("purpose", "production"),
+        ("purpose", "engineering"),
+        ("switch_model", "OSX-150"),
+        ("wavelength_mode", "SM"),
+        ("channel_count", "48"),
+        ("station", "2"),
+    ]
+    with TestClient(application) as client:
+        response = client.get("/api/v1/units/search", params=params)
+    assert response.status_code == 200
+    assert response.json() == {
+        "data_source": "test_database",
+        "tls": "verified",
+        "period": {
+            "key": "this_week",
+            "start_utc": "2026-11-23T08:00:00Z",
+            "end_utc": "2026-11-25T20:15:30.123000Z",
+            "partial": True,
+        },
+        "filters": {
+            "purpose": ["production", "engineering"],
+            "switch_model": "OSX-150",
+            "wavelength_mode": "SM",
+            "channel_count": 48,
+            "station": 2,
+        },
+        "items": [],
+        "has_more": False,
+    }
+    assert repository.search_query == UnitSearchQuery(
+        period="this_week",
+        purposes=("production", "engineering"),
+        switch_model="OSX-150",
+        wavelength_mode="SM",
+        channel_count=48,
+        station=2,
+    )
+    assert repository.search_window == ActivityWindow(
+        start_utc=datetime(2026, 11, 23, 8, tzinfo=UTC),
+        end_utc=datetime(2026, 11, 25, 20, 15, 30, 123000, tzinfo=UTC),
+        partial=True,
+    )
+
+
+def test_filter_only_search_is_not_connected_without_repository(client):
+    response = client.get("/api/v1/units/search", params={"station": 2})
+    assert response.status_code == 200
+    assert response.json() == {"data_source": "not_connected"}

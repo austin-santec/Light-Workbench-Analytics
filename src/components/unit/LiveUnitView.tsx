@@ -3,8 +3,12 @@ import {
   loadAssignmentHardware,
   loadRunChannels,
   loadUnitDetail,
+  RUN_PURPOSES,
   searchUnits,
   UnitLookupClientError,
+  unitSearchFiltersActive,
+  type UnitSearchFilters,
+  type UnitSearchPeriodKey,
   type AssignmentHardwareConnectedResponse,
   type ChannelAttempt,
   type Classification,
@@ -15,6 +19,8 @@ import {
   type UnitSearchConnectedResponse,
 } from '../../lib/api/unitLookup';
 import type { UnitHashRoute } from '../../lib/routes';
+import { loadFilterOptions, type FilterOptionsConnectedResponse } from '../../lib/api/filterOptions';
+import { filtersKey, NO_FILTERS, type ReportFilters } from '../../lib/api/reportFilters';
 import type { LiveWavelength, Purpose } from '../../types';
 import { SegmentedControl } from '../SegmentedControl';
 
@@ -26,6 +32,20 @@ type AsyncState<T> =
   | { kind: 'failed'; message: string };
 
 interface KeyedState<T> { key: number | null; state: AsyncState<T> }
+
+const SEARCH_PERIOD_CHOICES: { value: UnitSearchPeriodKey | ''; label: string }[] = [
+  { value: '', label: 'Any time' }, { value: 'last_30_days', label: 'Last 30 days' }, { value: 'this_week', label: 'This week' },
+  { value: 'yesterday', label: 'Yesterday' }, { value: 'today', label: 'Today' },
+];
+const SEARCH_PURPOSE_CHOICES = [
+  { key: 'any', label: 'All purposes', purposes: null },
+  { key: 'production', label: 'Production', purposes: ['production'] },
+  { key: 'engineering', label: 'Engineering', purposes: ['engineering'] },
+  { key: 'production_engineering', label: 'Production + engineering', purposes: ['production', 'engineering'] },
+  { key: 'training', label: 'Training', purposes: ['training'] },
+  { key: 'calibration', label: 'Calibration', purposes: ['calibration'] },
+] as const satisfies readonly { key: string; label: string; purposes: readonly Purpose[] | null }[];
+type SearchPurposeKey = typeof SEARCH_PURPOSE_CHOICES[number]['key'];
 
 interface LiveUnitViewProps {
   route: UnitHashRoute;
@@ -115,8 +135,8 @@ function Panel({ title, detail, children, className = '' }: { title: string; det
   </section>;
 }
 
-function SearchResults({ state, query, onOpen }: { state: AsyncState<UnitSearchConnectedResponse>; query: string; onOpen: (unitId: number) => void }) {
-  if (query.trim().length < 2) return <p className="preview-note" role="status">Enter at least 2 characters of a main-board or switch serial.</p>;
+function SearchResults({ state, runnable, onOpen }: { state: AsyncState<UnitSearchConnectedResponse>; runnable: boolean; onOpen: (unitId: number) => void }) {
+  if (!runnable) return <p className="preview-note" role="status">Enter at least 2 characters of a main-board or switch serial, or set a filter.</p>;
   if (state.kind !== 'ready') return <StateMessage state={state} />;
   if (state.data.items.length === 0) return <div className="live-unit-state" role="status">No units match.</div>;
   return <div className="live-unit-search-results" role="list" aria-label="Matching live units">
@@ -339,7 +359,30 @@ function UnitNotFound({ message, onBack }: { message: string; onBack: () => void
 
 export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
   const [query, setQuery] = useState(route.serial ?? '');
-  const [searchState, setSearchState] = useState<AsyncState<UnitSearchConnectedResponse>>({ kind: 'idle' });
+  const [searchSnapshot, setSearchSnapshot] = useState<{ key: string; state: AsyncState<UnitSearchConnectedResponse> }>({ key: '', state: { kind: 'idle' } });
+  const [period, setPeriod] = useState<UnitSearchPeriodKey | null>(null);
+  const [purposeKey, setPurposeKey] = useState<SearchPurposeKey>('any');
+  const [filters, setFilters] = useState<ReportFilters>(NO_FILTERS);
+  const [filterOptions, setFilterOptions] = useState<FilterOptionsConnectedResponse | null>(null);
+  const purposes = (SEARCH_PURPOSE_CHOICES.find(item => item.key === purposeKey) ?? SEARCH_PURPOSE_CHOICES[0]).purposes;
+  const search = useMemo<UnitSearchFilters>(() => ({ period, purposes, filters }), [filters, period, purposes]);
+  const filtersActive = unitSearchFiltersActive(search);
+  const trimmedQuery = query.trim();
+  const searchRunnable = trimmedQuery.length >= 2 || (trimmedQuery.length === 0 && filtersActive);
+  const searchKey = `${trimmedQuery.toLocaleLowerCase()}|${period ?? ''}|${purposeKey}|${filtersKey(filters)}`;
+  const searchState: AsyncState<UnitSearchConnectedResponse> = !searchRunnable
+    ? { kind: 'idle' }
+    : searchSnapshot.key === searchKey ? searchSnapshot.state : { kind: 'loading' };
+  const setFilter = <K extends keyof ReportFilters>(key: K, value: ReportFilters[K]) => setFilters(current => ({ ...current, [key]: value }));
+  const clearFilters = () => { setPeriod(null); setPurposeKey('any'); setFilters(NO_FILTERS); };
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadFilterOptions(purposes ?? RUN_PURPOSES, controller.signal)
+      .then(result => setFilterOptions(result.data_source === 'test_database' ? result : null))
+      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setFilterOptions(null); });
+    return () => controller.abort();
+  }, [purposes]);
   const [detailSnapshot, setDetailSnapshot] = useState<KeyedState<UnitDetailConnectedResponse>>({ key: null, state: { kind: 'idle' } });
   const [channelsSnapshot, setChannelsSnapshot] = useState<KeyedState<RunChannelsConnectedResponse>>({ key: null, state: { kind: 'idle' } });
   const [hardwareSnapshot, setHardwareSnapshot] = useState<KeyedState<AssignmentHardwareConnectedResponse>>({ key: null, state: { kind: 'idle' } });
@@ -347,17 +390,17 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
   const lastAutoOpen = useRef('');
 
   useEffect(() => {
-    const trimmed = query.trim();
-    if (trimmed.length < 2) return;
+    const trimmed = trimmedQuery;
+    if (!searchRunnable) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      setSearchState({ kind: 'loading' });
-      searchUnits(trimmed, controller.signal).then(result => {
+      searchUnits(trimmed, controller.signal, search).then(result => {
         if (result.data_source !== 'test_database') {
-          setSearchState({ kind: 'failed', message: result.data_source === 'not_connected' ? 'Live reporting is no longer connected.' : 'Search result not found.' });
+          setSearchSnapshot({ key: searchKey, state: { kind: 'failed', message: result.data_source === 'not_connected' ? 'Live reporting is no longer connected.' : 'Search result not found.' } });
           return;
         }
-        setSearchState({ kind: 'ready', data: result });
+        setSearchSnapshot({ key: searchKey, state: { kind: 'ready', data: result } });
+        if (!trimmed) return;
         const exact = result.items.find(item => item.main_board_serial.toLocaleLowerCase() === trimmed.toLocaleLowerCase() || item.current_switch_serial?.toLocaleLowerCase() === trimmed.toLocaleLowerCase());
         const autoKey = exact ? `${trimmed.toLocaleLowerCase()}:${exact.unit_id}` : '';
         if (exact && autoKey !== lastAutoOpen.current && route.unitId !== exact.unit_id) {
@@ -365,11 +408,11 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
           onNavigate(exact.unit_id, null);
         }
       }).catch(error => {
-        if (!(error instanceof DOMException && error.name === 'AbortError')) setSearchState({ kind: 'failed', message: requestFailure(error) });
+        if (!(error instanceof DOMException && error.name === 'AbortError')) setSearchSnapshot({ key: searchKey, state: { kind: 'failed', message: requestFailure(error) } });
       });
     }, 250);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [onNavigate, query, route.unitId]);
+  }, [onNavigate, route.unitId, search, searchKey, searchRunnable, trimmedQuery]);
 
   useEffect(() => {
     hardwareCache.current.clear();
@@ -435,9 +478,19 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
       <label className="live-unit-search"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5L21 21" /></svg><span className="sr-only">Look up a live unit</span><input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Main-board or switch serial" aria-describedby="live-unit-search-help" /></label>
     </div>
     <div className="live-unit-source"><LiveBadge /><span id="live-unit-search-help">Searches the connected read-only test database. Timestamps display locally; hover or focus them for UTC.</span></div>
-    <SearchResults state={query.trim().length < 2 ? { kind: 'idle' } : searchState} query={query} onOpen={openUnit} />
+    {filterOptions && <div className="live-unit-filters" role="group" aria-label="Unit search filters">
+      <label>Period<select aria-label="Period filter" value={period ?? ''} onChange={event => setPeriod(SEARCH_PERIOD_CHOICES.find(item => item.value === event.target.value)?.value || null)}>{SEARCH_PERIOD_CHOICES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
+      <label>Run purpose<select aria-label="Run purpose filter" value={purposeKey} onChange={event => setPurposeKey(SEARCH_PURPOSE_CHOICES.find(item => item.key === event.target.value)?.key ?? 'any')}>{SEARCH_PURPOSE_CHOICES.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label>
+      <label>Model<select aria-label="Model filter" value={filters.switch_model ?? ''} onChange={event => setFilter('switch_model', event.target.value || null)}><option value="">All models</option>{filterOptions.switch_models.map(model => <option key={model} value={model}>{model}</option>)}</select></label>
+      <label>Mode<select aria-label="Mode filter" value={filters.wavelength_mode ?? ''} onChange={event => setFilter('wavelength_mode', event.target.value === 'SM' || event.target.value === 'MM' ? event.target.value : null)}><option value="">SM + MM</option>{filterOptions.wavelength_modes.map(mode => <option key={mode} value={mode}>{mode}</option>)}</select></label>
+      <label>Channels<select aria-label="Channels filter" value={filters.channel_count ?? ''} onChange={event => setFilter('channel_count', event.target.value ? Number(event.target.value) : null)}><option value="">All</option>{filterOptions.channel_counts.map(count => <option key={count} value={count}>{count}</option>)}</select></label>
+      <label>Station<select aria-label="Station filter" value={filters.station ?? ''} onChange={event => setFilter('station', event.target.value ? Number(event.target.value) : null)}><option value="">All stations</option>{filterOptions.stations.map(station => <option key={station} value={station}>Station {station}</option>)}</select></label>
+      <button type="button" onClick={clearFilters} disabled={!filtersActive}>Clear filters</button>
+    </div>}
+    {filterOptions && filtersActive && <p className="preview-note">Lists units with at least one run matching every filter. Last run and run count cover the whole unit. Model, Mode, Channels and Station choices come from the last 30 days.</p>}
+    <SearchResults state={searchState} runnable={searchRunnable} onOpen={openUnit} />
 
-    {route.unitId === null && <section className="empty-state"><h1>Live unit lookup</h1><p>Search by a main-board or current/historical switch serial to open a unit.</p></section>}
+    {route.unitId === null && <section className="empty-state"><h1>Live unit lookup</h1><p>Search by a main-board or current/historical switch serial, or set filters to browse matching units, then open one.</p></section>}
     {detailState.kind === 'loading' && <div className="live-unit-state" role="status">Loading unit detail…</div>}
     {detailState.kind === 'failed' && <div className="live-unit-state" role="status">{detailState.message}</div>}
     {detailState.kind === 'not_found' && <UnitNotFound message="The requested unit does not exist in the connected lookup." onBack={() => onNavigate(null, null)} />}

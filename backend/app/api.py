@@ -30,6 +30,7 @@ from app.reporting.models import (
     RunQuery,
     StationSummaryQuery,
     UnitOutcomesWeeklyQuery,
+    UnitSearchQuery,
     UnitStatusQuery,
     UnitTestTimeQuery,
 )
@@ -110,6 +111,7 @@ from app.schemas import (
     UnitOutcomesWeeklyFilters,
     UnitOutcomesWeeklyQueryParams,
     UnitSearchConnectedResponse,
+    UnitSearchFilters,
     UnitSearchQueryParams,
     UnitStatusConnectedResponse,
     UnitStatusFilters,
@@ -391,6 +393,27 @@ def validated_filter_options_query(
 ) -> FilterOptionsQuery:
     try:
         return FilterOptionsQuery(purposes=tuple(params.purpose))
+    except ValidationError as exc:
+        errors = [
+            item | {"loc": ("query", *item["loc"])}
+            for item in exc.errors(include_url=False, include_input=False, include_context=False)
+        ]
+        raise RequestValidationError(errors) from None
+
+
+def validated_unit_search_query(
+    params: Annotated[UnitSearchQueryParams, Query()],
+) -> UnitSearchQuery:
+    try:
+        return UnitSearchQuery(
+            q=params.q,
+            period=params.period,
+            purposes=None if params.purpose is None else tuple(params.purpose),
+            switch_model=params.switch_model,
+            wavelength_mode=params.wavelength_mode,
+            channel_count=params.channel_count,
+            station=params.station,
+        )
     except ValidationError as exc:
         errors = [
             item | {"loc": ("query", *item["loc"])}
@@ -1161,16 +1184,40 @@ def recommendation_usage(
     tags=["unit lookup"],
 )
 def search_units(
-    query: Annotated[UnitSearchQueryParams, Query()],
+    query: Annotated[UnitSearchQuery, Depends(validated_unit_search_query)],
     access: Annotated[ReportingAccess | None, Depends(get_reporting_access)],
+    extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> UnitSearchConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     if access is None:
         return RunActivityNotConnectedResponse()
+    boundaries = compute_channel_activity_boundaries(extracted_at)
+    window = None if query.period is None else boundaries.periods[query.period]
     try:
-        result = access.repository.search_units(query.q)
+        result = access.repository.search_units(query, window)
     except ReportingError as exc:
         return JSONResponse(status_code=503, content={"code": exc.code})
-    return UnitSearchConnectedResponse(tls=access.tls, **result)
+    period = (
+        None
+        if query.period is None or window is None
+        else UnitStatusPeriodResponse(
+            key=query.period,
+            start_utc=window.start_utc,
+            end_utc=window.end_utc,
+            partial=window.partial,
+        )
+    )
+    return UnitSearchConnectedResponse(
+        tls=access.tls,
+        period=period,
+        filters=UnitSearchFilters(
+            purpose=None if query.purposes is None else list(query.purposes),
+            switch_model=query.switch_model,
+            wavelength_mode=query.wavelength_mode,
+            channel_count=query.channel_count,
+            station=query.station,
+        ),
+        **result,
+    )
 
 
 @router.get(

@@ -72,6 +72,48 @@ class ReportingFilterQuery(BaseModel):
     station: int | None = Field(default=None, ge=1, strict=True)
 
 
+class UnitSearchQuery(ReportingFilterQuery):
+    q: str | None = Field(default=None, min_length=2, max_length=100)
+    period: Literal["today", "yesterday", "this_week", "last_30_days"] | None = None
+    purposes: tuple[RunPurpose, ...] | None = None
+
+    @field_validator("q", mode="before")
+    @classmethod
+    def trimmed_query(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("purposes")
+    @classmethod
+    def selected_optional_purposes(
+        cls, value: tuple[RunPurpose, ...] | None
+    ) -> tuple[RunPurpose, ...] | None:
+        if value is not None and (
+            not 1 <= len(value) <= len(RunPurpose) or len(set(value)) != len(value)
+        ):
+            raise ValueError("One to four unique purposes are required when purpose is set")
+        return value
+
+    @property
+    def filter_mode(self) -> bool:
+        return any(
+            value is not None
+            for value in (
+                self.period,
+                self.purposes,
+                self.switch_model,
+                self.wavelength_mode,
+                self.channel_count,
+                self.station,
+            )
+        )
+
+    @model_validator(mode="after")
+    def query_or_filter_required(self) -> Self:
+        if self.q is None and not self.filter_mode:
+            raise ValueError("A search query or at least one filter is required")
+        return self
+
+
 class PurposeQuery(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 

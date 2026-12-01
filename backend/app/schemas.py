@@ -997,7 +997,23 @@ class ReportingFailureResponse(BaseModel):
 class UnitSearchQueryParams(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    q: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=100)]
+    q: str | None = None
+    period: Literal["today", "yesterday", "this_week", "last_30_days"] | None = None
+    purpose: list[RunPurpose] | None = None
+    switch_model: str | None = None
+    wavelength_mode: Literal["SM", "MM"] | None = None
+    channel_count: int | None = None
+    station: int | None = None
+
+
+class UnitSearchFilters(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    purpose: list[RunPurpose] | None
+    switch_model: str | None
+    wavelength_mode: Literal["SM", "MM"] | None
+    channel_count: int | None
+    station: int | None
 
 
 class UnitSearchItem(BaseModel):
@@ -1014,6 +1030,8 @@ class UnitSearchItem(BaseModel):
 class UnitSearchConnectedResponse(BaseModel):
     data_source: Literal["test_database"] = "test_database"
     tls: Literal["verified", "encrypted_unverified"]
+    period: UnitStatusPeriodResponse | None
+    filters: UnitSearchFilters
     items: list[UnitSearchItem]
     has_more: bool
 

@@ -12,6 +12,7 @@ from uuid import UUID
 from app.reporting.adapter import ReportingError, SqlServerAdapter, _diagnostic, _error_code
 from app.reporting.channel_activity import (
     PERIOD_KEYS,
+    ActivityWindow,
     ChannelActivityBoundaries,
     WeeklyOutcomeBoundaries,
 )
@@ -67,6 +68,7 @@ from app.reporting.models import (
     TestTimeByConfigurationMetrics,
     TimingQuality,
     UnitOutcomesWeeklyQuery,
+    UnitSearchQuery,
     UnitStatusQuery,
     UnitTestTimeQuery,
 )
@@ -1681,7 +1683,7 @@ class ReportingRepository(Protocol):
     def get_recommendation_usage(
         self, query: RecommendationUsageQuery, boundaries: ChannelActivityBoundaries
     ) -> RecommendationUsageMetrics: ...
-    def search_units(self, text: str) -> dict: ...
+    def search_units(self, query: UnitSearchQuery, window: ActivityWindow | None) -> dict: ...
     def get_unit_detail(self, unit_id: int) -> dict | None: ...
     def get_run_channels(self, run_id: int) -> dict | None: ...
     def get_assignment_hardware(self, assignment_id: int) -> dict | None: ...
@@ -1948,10 +1950,11 @@ class SqlServerReportingRepository:
             self._preflight(cursor)
             return read_recommendation_usage(cursor, query, boundaries)
 
-    def search_units(self, text: str) -> dict:
+    def search_units(self, query: UnitSearchQuery, window: ActivityWindow | None) -> dict:
+        query = UnitSearchQuery.model_validate(query.model_dump())
         with self._adapter.cursor() as cursor:
             self._preflight(cursor)
-            return search_units(cursor, text)
+            return search_units(cursor, query, window)
 
     def get_unit_detail(self, unit_id: int) -> dict | None:
         with self._adapter.cursor() as cursor:

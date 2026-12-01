@@ -6,6 +6,10 @@ from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from app.reporting.adapter import ReportingError
+from app.reporting.channel_activity import ActivityWindow
+from app.reporting.filters import run_filter_parameters, run_filter_predicate
+from app.reporting.models import UnitSearchQuery
+from app.schemas import RunPurpose
 
 UNIT_SEARCH_LIMIT = 20
 UNIT_ASSIGNMENT_CAP = 500
@@ -50,6 +54,57 @@ WHERE UPPER(u.main_board_serial) LIKE UPPER(?) ESCAPE '~'
         WHERE matching_assignment.unit_id = u.unit_id
             AND UPPER(matching_switch.switch_serial) LIKE UPPER(?) ESCAPE '~'
     )
+ORDER BY CASE WHEN last_run.run_started_at_utc IS NULL THEN 1 ELSE 0 END,
+    last_run.run_started_at_utc DESC, u.unit_id DESC
+"""
+
+SEARCH_UNITS_FILTERED_SQL = f"""
+SELECT TOP (21) u.unit_id, u.main_board_serial, u.part_number, u.unit_model,
+    current_switch.switch_serial, current_switch.switch_model,
+    last_run.run_started_at_utc, run_totals.run_count
+FROM dbo.UNITS AS u
+OUTER APPLY (
+    SELECT TOP (1) s.switch_serial, s.switch_model
+    FROM dbo.UNIT_SWITCH_ASSIGNMENTS AS a
+    JOIN dbo.SWITCHES AS s ON s.switch_id = a.switch_id
+    WHERE a.unit_id = u.unit_id AND a.removed_at_utc IS NULL
+    ORDER BY a.installed_at_utc DESC, a.assignment_id DESC
+) AS current_switch
+OUTER APPLY (
+    SELECT TOP (1) r.run_started_at_utc
+    FROM dbo.IL_RUNS AS r
+    JOIN dbo.UNIT_SWITCH_ASSIGNMENTS AS a ON a.assignment_id = r.assignment_id
+    WHERE a.unit_id = u.unit_id
+    ORDER BY r.run_started_at_utc DESC, r.run_id DESC
+) AS last_run
+CROSS APPLY (
+    SELECT COUNT_BIG(*) AS run_count
+    FROM dbo.IL_RUNS AS r
+    JOIN dbo.UNIT_SWITCH_ASSIGNMENTS AS a ON a.assignment_id = r.assignment_id
+    WHERE a.unit_id = u.unit_id
+) AS run_totals
+WHERE EXISTS (
+    SELECT 1
+    FROM dbo.IL_RUNS AS matching_run
+    JOIN dbo.UNIT_SWITCH_ASSIGNMENTS AS matching_assignment
+        ON matching_assignment.assignment_id = matching_run.assignment_id
+    JOIN dbo.SWITCHES AS matching_switch
+        ON matching_switch.switch_id = matching_assignment.switch_id
+    WHERE matching_assignment.unit_id = u.unit_id
+        AND (? IS NULL OR UPPER(u.main_board_serial) LIKE UPPER(?) ESCAPE '~'
+            OR EXISTS (
+                SELECT 1
+                FROM dbo.UNIT_SWITCH_ASSIGNMENTS AS serial_assignment
+                JOIN dbo.SWITCHES AS serial_switch
+                    ON serial_switch.switch_id = serial_assignment.switch_id
+                WHERE serial_assignment.unit_id = u.unit_id
+                    AND UPPER(serial_switch.switch_serial) LIKE UPPER(?) ESCAPE '~'
+            ))
+        AND (? IS NULL OR matching_run.run_started_at_utc >= ?)
+        AND (? IS NULL OR matching_run.run_started_at_utc < ?)
+        AND (? IS NULL OR matching_run.run_purpose IN (?, ?, ?, ?))
+        {run_filter_predicate("matching_run", "matching_switch")}
+)
 ORDER BY CASE WHEN last_run.run_started_at_utc IS NULL THEN 1 ELSE 0 END,
     last_run.run_started_at_utc DESC, u.unit_id DESC
 """
@@ -424,9 +479,45 @@ def classify_losses(first, second, limits: dict | None) -> str:
     return "pass"
 
 
-def search_units(cursor, text: str) -> dict:
-    pattern = escape_like(text)
-    rows = cursor.execute(SEARCH_UNITS_SQL, (pattern, pattern)).fetchmany(UNIT_SEARCH_LIMIT + 1)
+def unit_search_filter_parameters(
+    query: UnitSearchQuery, window: ActivityWindow | None
+) -> tuple[object, ...]:
+    pattern = None if query.q is None else escape_like(query.q)
+    if window is None:
+        start = end = None
+    else:
+        start = window.start_utc.replace(tzinfo=None)
+        end = window.end_utc.replace(tzinfo=None)
+    if query.purposes is None:
+        purpose_marker = None
+        padded_purposes: tuple[object, ...] = (None,) * len(RunPurpose)
+    else:
+        purposes = tuple(str(purpose) for purpose in query.purposes)
+        purpose_marker = purposes[0]
+        padded_purposes = purposes + (purposes[-1],) * (len(RunPurpose) - len(purposes))
+    return (
+        pattern,
+        pattern,
+        pattern,
+        start,
+        start,
+        end,
+        end,
+        purpose_marker,
+        *padded_purposes,
+        *run_filter_parameters(query),
+    )
+
+
+def search_units(cursor, query: UnitSearchQuery, window: ActivityWindow | None = None) -> dict:
+    if query.filter_mode:
+        sql = SEARCH_UNITS_FILTERED_SQL
+        parameters = unit_search_filter_parameters(query, window)
+    else:
+        pattern = escape_like(query.q or "")
+        sql = SEARCH_UNITS_SQL
+        parameters = (pattern, pattern)
+    rows = cursor.execute(sql, parameters).fetchmany(UNIT_SEARCH_LIMIT + 1)
     items = []
     for row in rows[:UNIT_SEARCH_LIMIT]:
         if len(row) != 8:
