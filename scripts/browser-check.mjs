@@ -825,16 +825,37 @@ page.on('requestfailed', request => {
 });
 const check = label => { checks.push(label); console.log(`PASS ${label}`); };
 // Overview opens on Last 30 days; the value checks below use the accepted Today demo values, so switch after asserting the default.
+const overviewPeriod = target => target.getByLabel('Period filter', { exact: true });
+const waitForSelectValue = async (locator, value) => {
+  for (let attempt = 0; attempt < 100 && await locator.inputValue() !== value; attempt += 1) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(await locator.inputValue(), value);
+};
+const setOverviewRange = (target, value) => overviewPeriod(target).selectOption(value);
 const overviewFromDefaultToToday = async target => {
-  await target.getByRole('button', { name: 'Last 30 days', exact: true }).and(target.locator('[aria-pressed="true"]')).waitFor();
-  await target.getByRole('button', { name: 'Today', exact: true }).click();
-  await target.getByRole('button', { name: 'Today', exact: true }).and(target.locator('[aria-pressed="true"]')).waitFor();
+  await waitForSelectValue(overviewPeriod(target), 'month');
+  await setOverviewRange(target, 'today');
+};
+// Overview Run purpose is a menu button; these open it, act on one option, and close it again with Escape.
+const purposeOption = async (target, name) => {
+  const toggle = target.getByRole('button', { name: /^Run purpose: / });
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+  return target.getByRole('group', { name: 'Run purpose', exact: true }).getByRole('button', { name });
+};
+const toggleOverviewPurpose = async (target, name) => {
+  await (await purposeOption(target, name)).click();
+  await target.keyboard?.press('Escape');
+};
+const overviewPurposeState = async (target, name) => {
+  const option = await purposeOption(target, name);
+  const result = { pressed: await option.getAttribute('aria-pressed'), text: await option.innerText() };
+  await target.keyboard?.press('Escape');
+  return result;
 };
 const visit = async (route, { today = true } = {}) => {
   await page.goto(`${base}/#${route}`);
   await page.locator('h1').waitFor();
   if (route === '/' && today) await overviewFromDefaultToToday(page);
-  if (route === '/' && !today) await page.getByRole('button', { name: 'Last 30 days', exact: true }).and(page.locator('[aria-pressed="true"]')).waitFor();
+  if (route === '/' && !today) await waitForSelectValue(overviewPeriod(page), 'month');
   if (route === '/queries' && runActivityMode === 'connected') await page.getByText('Live · test database', { exact: true }).first().waitFor();
 };
 const assertText = async (locator, text) => assert.ok((await locator.innerText()).includes(text), `Expected ${text}`);
@@ -1067,26 +1088,26 @@ try {
   assert.equal(await yieldKpi.getByText('First-pass yield (proxy)', { exact: true }).getAttribute('title'), 'Proxy: strict first-pass yield needs a recorded first manufacturing test.');
   assert.ok(failureKpisRequests.some(url => url.searchParams.get('period') === 'today' && url.searchParams.getAll('purpose').join(',') === 'production'));
   failureKpisMode = 'zero';
-  await page.getByRole('button', { name: 'Yesterday', exact: true }).click();
+  await setOverviewRange(page, 'yesterday');
   await yieldKpi.getByText('—', { exact: true }).waitFor();
   failureKpisMode = 'values';
-  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await setOverviewRange(page, 'today');
   await yieldKpi.getByText('33.3%', { exact: true }).waitFor();
   assert.ok(unitTestTimeRequests.some(url => url.searchParams.get('period') === 'today' && url.searchParams.getAll('purpose').join(',') === 'production'));
 
   unitTestTimeMode = 'no_data';
-  await page.getByRole('button', { name: 'Yesterday', exact: true }).click();
+  await setOverviewRange(page, 'yesterday');
   await averageKpi.getByText('—', { exact: true }).waitFor();
   await assertText(averageKpi, '0 finished units · No Data');
   unitTestTimeMode = 'singular';
-  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await setOverviewRange(page, 'today');
   await averageKpi.getByText('10m 00s', { exact: true }).waitFor();
   await assertText(averageKpi, '1 finished unit · Small Sample');
   unitTestTimeMode = 'incomplete';
-  await page.getByRole('button', { name: 'Yesterday', exact: true }).click();
+  await setOverviewRange(page, 'yesterday');
   await unitsCompletedKpi.getByText('Bounded cohort is incomplete.', { exact: true }).waitFor();
   unitTestTimeMode = 'values';
-  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await setOverviewRange(page, 'today');
   await averageKpi.getByText('55m 00s', { exact: true }).waitFor();
   check('Connected header and finished-unit KPIs cover Pacific rollover, missing duration, singular, Small Sample, No Data, incomplete, and Demo yield');
   const liveUnitTestTime = unitTestTimePanel();
@@ -1134,8 +1155,8 @@ try {
   await liveUnitTestTime.getByRole('button', { name: 'Refresh unit test time' }).click();
   await liveUnitTestTime.getByText('4 finished units, today · Small Sample', { exact: true }).waitFor();
   check('Live unit test time covers connected stats, even median, nearest-rank P90, outcome filters, histogram, notes, refresh, Small Sample, No Data, singular wording, and incomplete state');
-  await assertText(page.getByRole('button', { name: /^Engineering / }), '3');
-  assert.ok((await page.getByRole('button', { name: /^Engineering / }).innerText()).includes('3'));
+  for (let attempt = 0; attempt < 100 && !(await overviewPurposeState(page, /^Engineering /)).text.includes('3'); attempt += 1) await page.waitForTimeout(50);
+  assert.ok((await overviewPurposeState(page, /^Engineering /)).text.includes('3'));
   await page.getByRole('region', { name: 'Key metrics' }).getByText('Live · test database', { exact: true }).first().waitFor();
   await assertText(page.getByRole('region', { name: 'Key metrics' }), '1,018 attempts · 21 units');
   await assertText(page.getByRole('region', { name: 'Key metrics' }), '5 of 100 first channel observations · strict > run limits');
@@ -1169,7 +1190,7 @@ try {
 
   unitStatusMode = 'values';
   const unitStatusRequestsBeforeRange = unitStatusRequests.length;
-  await page.getByRole('button', { name: 'This week', exact: true }).click();
+  await setOverviewRange(page, 'week');
   await liveUnitOutcomes.getByText('Current status of 9 units tested this week.', { exact: true }).waitFor();
   const passingRow = liveUnitOutcomes.getByText('Passing', { exact: true }).locator('..').locator('..');
   await assertText(passingRow, '4');
@@ -1184,7 +1205,7 @@ try {
   await liveChannelFailures.getByText('Ch 5 stands out', { exact: true }).waitFor();
   assert.equal(await liveChannelFailures.locator('[title="Logical channel 5: 1 of 2 first observations failed (50.0%)"]').count(), 1);
   const channelRequestsBeforeRange = channelFailuresRequests.length;
-  await page.getByRole('button', { name: 'Last 30 days', exact: true }).click();
+  await setOverviewRange(page, 'month');
   await liveChannelFailures.getByText('Ch 30, 3, 7 stand out', { exact: true }).waitFor();
   await assertText(liveChannelFailures, '· 4 runs in the last 30 days.');
   assert.ok(channelFailuresRequests.length > channelRequestsBeforeRange);
@@ -1207,7 +1228,7 @@ try {
   assert.equal(await liveChannelFailures.locator('[title^="Logical channel "]').count(), 24);
   assert.equal(await liveChannelFailures.getByText('1 observations with unknown limits not counted.', { exact: true }).count(), 0);
   channelFailuresMode = 'values';
-  await page.getByRole('button', { name: 'This week', exact: true }).click();
+  await setOverviewRange(page, 'week');
   await liveChannelFailures.getByText('Ch 5 stands out', { exact: true }).waitFor();
   check('Overview channel heatmap covers connected cells, empty channels, standouts, notes, zero failures, and range refresh');
   const liveStations = stationPanel();
@@ -1244,12 +1265,12 @@ try {
   assert.equal(await stationRows.count(), 1);
   stationMode = 'values';
   const stationRequestsBeforePurpose = stationSummaryRequests.length;
-  await page.getByRole('button', { name: /^Engineering / }).click();
+  await toggleOverviewPurpose(page, /^Engineering /);
   await liveStations.getByText('All stations', { exact: true }).waitFor();
   assert.ok(stationSummaryRequests.length > stationRequestsBeforePurpose);
   assert.equal(stationSummaryRequests.at(-1).searchParams.getAll('purpose').join(','), 'production,engineering');
-  await page.getByRole('button', { name: /^Engineering / }).click();
-  await page.getByRole('button', { name: /^Engineering / }).and(page.locator('[aria-pressed="false"]')).waitFor();
+  await toggleOverviewPurpose(page, /^Engineering /);
+  assert.equal((await overviewPurposeState(page, /^Engineering /)).pressed, 'false');
   check('Overview stations cover connected rows, totals, titles, relative bars, null station, notes, empty state, and purpose refresh');
   await page.getByRole('heading', { name: 'Stations, this week', exact: true }).waitFor();
   assert.ok(filterOptionsRequests.some(url => url.searchParams.getAll('purpose').join(',') === 'production'));
@@ -1266,7 +1287,8 @@ try {
   assert.deepEqual(await page.getByLabel('Station filter', { exact: true }).locator('option').allTextContents(), ['All stations', 'Station 1', 'Station 2']);
   assert.deepEqual(await page.getByLabel('Model filter', { exact: true }).locator('option').allTextContents(), ['All models', 'DEMO-MODEL-A', 'DEMO-MODEL-B']);
   const operatorSelect = page.getByLabel('Operator filter', { exact: true });
-  assert.deepEqual(await operatorSelect.locator('option').allTextContents(), ['All operators', 'DEMO-OPERATOR-A', 'DEMO-OPERATOR-B']);
+  assert.deepEqual(await operatorSelect.locator('option').allTextContents(), ['All operators', 'Operator DEMO-OPERATOR-A', 'Operator DEMO-OPERATOR-B']);
+  assert.deepEqual(await page.getByLabel('Channels filter', { exact: true }).locator('option').allTextContents().then(names => names.slice(0, 1)), ['All channels']);
   await operatorSelect.selectOption('DEMO-OPERATOR-B');
   await lastRequestsMatch({ operator: 'DEMO-OPERATOR-B' }, 'operator=DEMO-OPERATOR-B');
   await operatorSelect.selectOption('');
@@ -1589,9 +1611,9 @@ try {
   await assertFocus(page.locator('main'));
   const productionFailureTrend = await page.getByRole('img', { name: /^Live daily first-observation/ }).locator('path').last().getAttribute('d');
 
-  await page.getByRole('button', { name: 'This week', exact: true }).click();
+  await setOverviewRange(page, 'week');
   await assertText(page.getByRole('region', { name: 'Key metrics' }), '8,184');
-  await page.getByRole('button', { name: /^Engineering / }).click();
+  await toggleOverviewPurpose(page, /^Engineering /);
   await assertText(page.getByRole('heading', { level: 1 }), 'Production + engineering');
   await page.getByRole('region', { name: 'Key metrics' }).getByText('8,736', { exact: true }).waitFor();
   await page.getByText('Live · test database · Production + Engineering', { exact: true }).first().waitFor();
@@ -1601,8 +1623,8 @@ try {
   await liveCard.getByText('Runs started').locator('..').getByText('5', { exact: true }).waitFor();
   await liveCard.getByText('Select one purpose or all to see timing').waitFor();
   await liveCard.getByText('Select one purpose or all to see times by configuration').waitFor();
-  await page.getByRole('button', { name: /^Training / }).click();
-  await page.getByRole('button', { name: /^Calibration / }).click();
+  await toggleOverviewPurpose(page, /^Training /);
+  await toggleOverviewPurpose(page, /^Calibration /);
   await liveCard.getByText('Runs started').locator('..').getByText('10', { exact: true }).waitFor();
   await liveCard.getByText('Elapsed time').waitFor();
   assert.equal(runActivityRequests.at(-1).searchParams.has('purpose'), false);
@@ -1611,25 +1633,33 @@ try {
   check('Live counts combine across selected purposes; timing is refused for partial combinations and restored for all-purpose request');
   await page.getByRole('button', { name: 'Back to production only' }).click();
   await liveCard.getByText('Runs started').locator('..').getByText('2', { exact: true }).waitFor();
-  await page.locator('main').getByRole('button', { name: /^Production / }).click();
-  assert.equal(await page.locator('main').getByRole('button', { name: /^Production / }).getAttribute('aria-pressed'), 'true');
+  await toggleOverviewPurpose(page, /^Production /);
+  assert.equal((await overviewPurposeState(page, /^Production /)).pressed, 'true');
   check('Range and purpose filters update summary; final purpose cannot be deselected');
 
   const liveHistogramLabel = await page.getByRole('img', { name: /^Histogram of/ }).getAttribute('aria-label');
   assert.equal(await page.getByRole('heading', { name: 'Insertion-loss test time by configuration', exact: true }).count(), 0);
   check('Connected unit-time panel hides the redundant demo configuration table');
   assert.equal(await page.getByRole('img', { name: /^Live daily first-observation/ }).locator('path').last().getAttribute('d'), productionFailureTrend);
-  await page.getByRole('button', { name: 'Yesterday', exact: true }).focus();
-  await page.keyboard.press('Space');
+  await overviewPeriod(page).focus();
+  await assertFocusRing(overviewPeriod(page));
+  await setOverviewRange(page, 'yesterday');
   await assertText(page.getByRole('region', { name: 'Key metrics' }), '2,520');
-  await page.keyboard.press('Tab');
+  const purposeToggle = page.getByRole('button', { name: /^Run purpose: / });
+  await purposeToggle.focus();
   await page.keyboard.press('Enter');
+  assert.equal(await purposeToggle.getAttribute('aria-expanded'), 'true');
+  await page.getByRole('group', { name: 'Run purpose', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await purposeToggle.getAttribute('aria-expanded'), 'false');
+  await assertFocus(purposeToggle);
+  await setOverviewRange(page, 'week');
   await assertText(page.getByRole('region', { name: 'Key metrics' }), '8,184');
   await page.getByRole('img', { name: liveHistogramLabel, exact: true }).waitFor();
   assert.ok(unitTestTimeRequests.some(url => url.searchParams.get('period') === 'this_week' && url.searchParams.getAll('purpose').join(',') === 'production'));
-  check('Skip link, keyboard range selection, visible focus, and restored production Q02 trend');
+  check('Skip link, Period select, keyboard Run purpose menu, visible focus, and restored production Q02 trend');
 
-  await page.getByRole('button', { name: 'Last 30 days', exact: true }).click();
+  await setOverviewRange(page, 'month');
   const table = page.getByRole('table', { name: 'Recently finished units' });
   await page.getByText('Live · test database', { exact: true }).last().waitFor();
   await assertText(page.getByText('Newest first. Finished means passing', { exact: false }), 'not a final manufacturing disposition');
@@ -1663,22 +1693,22 @@ try {
   assert.equal(await table.locator('tbody tr').count(), 1);
   assert.equal(await table.getByRole('link', { name: 'DEMO-LIVE-703' }).getAttribute('href'), '#/unit?unit=703');
   await page.getByRole('button', { name: 'Reset activity filters' }).click();
-  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await setOverviewRange(page, 'today');
   await table.getByRole('link', { name: 'DEMO-LIVE-701' }).waitFor();
   await assertText(table, 'Today 08:12');
   await assertText(table, 'OSX-150 · SM · 48');
   await page.getByRole('status').filter({ hasText: /^1 unit$/ }).waitFor();
   recentFinishedMode = 'empty';
-  await page.getByRole('button', { name: 'Yesterday', exact: true }).click();
+  await setOverviewRange(page, 'yesterday');
   await page.getByText('No finished units in this range.', { exact: true }).waitFor();
   recentFinishedMode = 'truncated';
-  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await setOverviewRange(page, 'today');
   await page.getByText('Showing the newest 100 units.', { exact: true }).waitFor();
   recentFinishedMode = 'incomplete';
-  await page.getByRole('button', { name: 'Yesterday', exact: true }).click();
+  await setOverviewRange(page, 'yesterday');
   await page.getByText('Bounded cohort is incomplete.', { exact: true }).last().waitFor();
   recentFinishedMode = 'values';
-  await page.getByRole('button', { name: 'Last 30 days', exact: true }).click();
+  await setOverviewRange(page, 'month');
   await table.getByRole('link', { name: 'DEMO-LIVE-703' }).waitFor();
   check('Live activity rows, links, Pacific dates, nulls, limit color, dynamic filters, sorting, empty, truncated, incomplete, and summary re-requests');
 
@@ -1694,18 +1724,18 @@ try {
   assert.equal(await wavelengths.getByRole('img').first().locator('div').count(), 1);
   assert.equal(await wavelengths.locator('.live-unit-badge').count(), 1);
   assert.equal(await page.getByText('Failed channels by wavelength: 1550 nm only 58 percent', { exact: false }).count(), 0);
-  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await setOverviewRange(page, 'today');
   await wavelengths.getByRole('img', { name: /^SM 1310\/1550 nm, 20 failed/ }).waitFor();
   assert.equal(await wavelengths.getByRole('img').count(), 1);
   failureWavelengthsMode = 'incomplete';
-  await page.getByRole('button', { name: 'Yesterday', exact: true }).click();
+  await setOverviewRange(page, 'yesterday');
   await wavelengths.getByText('Run cap reached; results are incomplete.', { exact: true }).waitFor();
   await assertText(wavelengths, '2 observations with unknown limits not counted.');
   failureWavelengthsMode = 'empty';
-  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await setOverviewRange(page, 'today');
   await wavelengths.getByText('No failed first observations in this range.', { exact: true }).waitFor();
   failureWavelengthsMode = 'values';
-  await page.getByRole('button', { name: 'Last 30 days', exact: true }).click();
+  await setOverviewRange(page, 'month');
   await wavelengths.getByRole('img', { name: /^MM 850\/1300 nm/ }).waitFor();
   check('Live wavelength strip shows real pairs, longer-first segments, range changes, unknown, incomplete, and empty states');
 
@@ -1909,7 +1939,7 @@ try {
         const dimensions = await page.evaluate(() => ({ width: innerWidth, content: document.documentElement.scrollWidth }));
         assert.ok(dimensions.content <= dimensions.width + 1, `Page overflow ${route} at ${width}: ${dimensions.content}`);
         await page.screenshot({ path: `${output}/${theme}-${width}-${route.slice(1) || 'overview'}.png`, fullPage: true });
-        const control = route === '/' ? page.getByRole('button', { name: 'This week', exact: true })
+        const control = route === '/' ? page.getByRole('button', { name: /^Run purpose: / })
           : route === '/failures' ? page.getByRole('group', { name: 'Channel count' }).getByRole('button', { name: 'All', exact: true })
           : route === '/unit' ? page.getByRole('searchbox', { name: 'Look up a unit' })
           : page.getByRole('searchbox', { name: 'Search queries' });
@@ -1918,7 +1948,11 @@ try {
         await assertFocus(page.locator('main'));
         await control.focus();
         await assertFocusRing(control);
-        if (route === '/' || route === '/failures') {
+        if (route === '/') {
+          await page.keyboard.press('Space');
+          assert.equal(await control.getAttribute('aria-expanded'), 'true');
+          await page.keyboard.press('Escape');
+        } else if (route === '/failures') {
           await page.keyboard.press('Space');
           assert.equal(await control.getAttribute('aria-pressed'), 'true');
         } else if (route === '/unit') {
@@ -1957,7 +1991,7 @@ try {
     const saveButton = savedViews.getByRole('button', { name: /Save current view|Current view is saved/ });
     assert.equal(await saveButton.isDisabled(), false);
     await savedViews.getByRole('button', { name: 'Station 2 · This week', exact: true }).click();
-    await page.getByRole('button', { name: 'This week', exact: true }).and(page.locator('[aria-pressed="true"]')).waitFor();
+    await waitForSelectValue(overviewPeriod(page), 'week');
     assert.equal(await page.getByLabel('Station filter', { exact: true }).inputValue(), '2');
     assert.equal(await savedViews.getByRole('button', { name: 'Station 2 · This week', exact: true }).getAttribute('aria-pressed'), 'true');
     await savedViews.getByRole('button', { name: 'Current view is saved' }).waitFor();

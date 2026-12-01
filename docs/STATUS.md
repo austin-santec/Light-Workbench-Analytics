@@ -1,3 +1,9 @@
+# Overview filter bar on one line
+
+Updated December 1, 2026. Frontend only. To save height, the Overview filter bar is now one row at desktop widths: the Time range buttons are a **Period** select, and Run purpose is a menu button that opens the same multi-select checkboxes with their run counts (Escape or a click outside closes it; at least one purpose stays selected). The outside "Model/Mode/…" labels were removed; options name themselves ("All channels", "48 channels", "Operator …") and each control keeps its accessible name and a tooltip. At 1280 px the bar is 58 px tall instead of 106 px; it still wraps on narrower screens without sideways scrolling.
+
+Verification: typecheck, lint, build and `npm.cmd run test:browser` (**46 checks**, updated for the Period select and Run purpose menu, including keyboard open/Escape with focus return) passed. In the pane against the test database: one row at 1280 and 1440 px, the menu showed the live run counts, and 390 px wrapped with no overflow. Not verified in the pane: the dark theme (the browser checks still cover dark contrast).
+
 # Failures saved views
 
 Updated December 1, 2026. Frontend only. The sidebar **Saved views** section now appears on Failures as well as Overview, with a separate list per page kept in this browser (Overview keeps its original storage key, so existing views carry over; Failures starts with the same three deletable samples). A Failures view stores the header Period, Run purpose and all five filters, including Operator; applying one sets the header and reloads every live panel, and the matching view is highlighted. The backend and API contract are unchanged.

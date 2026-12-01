@@ -2,8 +2,7 @@ import { onApplySavedView, publishPageView } from '../lib/savedViews';
 import { ConfigurationTable } from './ConfigurationTable';
 import { TIME_RANGES, PRODUCTION_ONLY, PURPOSES, formatDuration, sparkline, togglePurpose } from '../mock/presentation';
 import { PreviewButton, PreviewSelect } from '../components/PreviewControl';
-import { SegmentedControl } from '../components/SegmentedControl';
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 // Measures an element's content width; the element is attached through the returned callback ref.
 function useMeasuredWidth(fallback: number): [(element: HTMLElement | null) => void, number] {
@@ -85,6 +84,39 @@ const RANGE_PHRASE: Record<TimeRange, string> = {
   today: 'today', yesterday: 'yesterday', week: 'this week', month: 'last 30 days',
 };
 const FILTER_SELECT_STYLE = "min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500";
+
+type PurposeMenuOption = { value: Purpose; label: string; count: string; pressed: boolean; boxBorder: string; boxBg: string; checkOp: number };
+
+/** Run purpose as a compact menu: one button on the filter row, opening the same checkboxes with their run counts. */
+function PurposeMenu({ options, live, onToggle }: { options: PurposeMenuOption[]; live: boolean; onToggle: (purpose: Purpose) => void }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const selected = options.filter(option => option.pressed);
+  const summary = selected.length === options.length ? 'All purposes' : selected.length === 1 ? `${selected[0].label} runs` : selected.length === 2 ? selected.map(option => option.label).join(' + ') : `${selected.length} purposes`;
+  useEffect(() => {
+    if (!open) return undefined;
+    const outside = (event: PointerEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); toggleRef.current?.focus(); } };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
+  }, [open]);
+  return <div ref={rootRef} className="purpose-menu" style={css("position:relative;display:flex;align-items:center")}>
+    <button ref={toggleRef} type="button" aria-label={`Run purpose: ${summary}`} aria-expanded={open} aria-controls="overview-purpose-menu" aria-describedby="overview-scope" title="Run purpose" onClick={() => setOpen(value => !value)} style={css("display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font-size:13.5px;font-weight:500;cursor:pointer")}>
+      {summary}
+      <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style={css("fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;color:var(--muted)")}><path d="M4 6l4 4 4-4"></path></svg>
+    </button>
+    {open && <div id="overview-purpose-menu" role="group" aria-label="Run purpose" style={css("position:absolute;top:calc(100% + 6px);left:0;z-index:30;display:grid;gap:4px;min-width:230px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.16)")}>
+      {options.map(option => <button key={option.value} type="button" aria-pressed={option.pressed} onClick={() => onToggle(option.value)} style={css("display:flex;align-items:center;gap:9px;width:100%;min-height:38px;padding:0 10px;border-radius:7px;border:1px solid transparent;background:" + (option.pressed ? 'color-mix(in srgb,var(--accent) 8%,var(--panel))' : 'transparent') + ";color:var(--ink);font-size:13.5px;font-weight:" + (option.pressed ? '600' : '500') + ";cursor:pointer;text-align:left")}>
+        <span style={css("width:14px;height:14px;flex:none;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;border:1.5px solid " + option.boxBorder + ";background:" + option.boxBg)}><svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true" style={css("fill:none;stroke:#fff;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;opacity:" + String(option.checkOp))}><path d="M3 8.5l3.2 3L13 4.5"></path></svg></span>
+        <span style={css("flex:1")}>{option.label}</span>
+        <span aria-label={`${option.count} runs from ${live ? 'the live test-database 30-day window' : 'synthetic demo data'}`} title={live ? 'Live run count for the test-database 30-day window' : 'Synthetic demo run count'} style={css("font-size:11.5px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums")}>{option.count}</span>
+      </button>)}
+      <span style={css("padding:4px 10px 2px;font-size:11.5px;color:var(--muted)")}>At least one purpose stays selected.</span>
+    </div>}
+  </div>;
+}
 
 // Daily-series indexes inside the selected period, for highlighting the 31-day charts.
 function daysInPeriod(daily: readonly { start_utc: string; end_utc: string }[], period: { start_utc: string; end_utc: string } | undefined): Set<number> {
@@ -445,44 +477,31 @@ export default function Overview() {
     </header>
 
     <p id="overview-scope" className="preview-note">{liveKpiUnitTestTime ? 'Summary range/purpose: live tiles and panels follow the selected range and Run purpose unless they say otherwise. Model, Mode, Channels, Station and Operator apply to every live panel. The 31-day charts highlight the selected range, and the run activity card keeps its own window. Tiles marked Demo are synthetic.' : 'Summary range/purpose: counts, yields, outcomes and activity. Live channel activity and first-observation failure rate follow the selected range and Run purpose. Model, Mode, Channels, Station and Operator are disabled previews and are not applied to them. Other historical charts and sparklines stay fixed.'}</p>
-    <section aria-label="Summary filters and global previews" aria-describedby="overview-scope" style={css("display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:14px")}>
-      <SegmentedControl label="Time range" options={TIME_RANGES} value={state.range} onChange={range => setState(current => ({ ...current, range }))} size="summary" describedBy="overview-scope" />
-      <span aria-hidden="true" style={css("width:1px;height:28px;background:var(--line)")}></span>
-      <label style={css("display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500")}>Model
+    <section aria-label="Summary filters and global previews" aria-describedby="overview-scope" style={css("display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:14px")}>
+      <label title="Period" style={css("display:flex;align-items:center")}>
+        <select aria-label="Period filter" aria-describedby="overview-scope" value={state.range} onChange={event => setState(current => ({ ...current, range: event.target.value as TimeRange }))} style={css(FILTER_SELECT_STYLE)}>{TIME_RANGES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
+      </label>
+      <PurposeMenu options={purposes.map(p => ({ ...p, count: livePurposeCounts ? livePurposeCounts[p.value].toLocaleString('en-US') : p.count }))} live={livePurposeCounts !== null} onToggle={purpose => setState(current => ({ ...current, purp: togglePurpose(current.purp, purpose) }))} />
+      <label title="Model" style={css("display:flex;align-items:center")}>
         {filterOptions ? <select aria-label="Model filter" value={filters.switch_model ?? ''} onChange={event => setFilter('switch_model', event.target.value || null)} style={css(FILTER_SELECT_STYLE)}><option value="">All models</option>{filterOptions.switch_models.map(model => <option key={model} value={model}>{model}</option>)}</select>
           : <PreviewSelect style={css(FILTER_SELECT_STYLE)}><option >All models</option><option >OSX-150</option><option >OSX-100</option></PreviewSelect>}
       </label>
-      <label style={css("display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500")}>Mode
+      <label title="Mode" style={css("display:flex;align-items:center")}>
         {filterOptions ? <select aria-label="Mode filter" value={filters.wavelength_mode ?? ''} onChange={event => setFilter('wavelength_mode', event.target.value === 'SM' || event.target.value === 'MM' ? event.target.value : null)} style={css(FILTER_SELECT_STYLE)}><option value="">SM + MM</option>{filterOptions.wavelength_modes.map(mode => <option key={mode} value={mode}>{mode}</option>)}</select>
           : <PreviewSelect style={css(FILTER_SELECT_STYLE)}><option >SM + MM</option><option >SM</option><option >MM</option></PreviewSelect>}
       </label>
-      <label style={css("display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500")}>Channels
-        {filterOptions ? <select aria-label="Channels filter" value={filters.channel_count ?? ''} onChange={event => setFilter('channel_count', event.target.value ? Number(event.target.value) : null)} style={css(FILTER_SELECT_STYLE)}><option value="">All</option>{filterOptions.channel_counts.map(count => <option key={count} value={count}>{count}</option>)}</select>
-          : <PreviewSelect style={css(FILTER_SELECT_STYLE)}><option >All</option><option >48</option><option >36</option><option >24</option></PreviewSelect>}
+      <label title="Channels" style={css("display:flex;align-items:center")}>
+        {filterOptions ? <select aria-label="Channels filter" value={filters.channel_count ?? ''} onChange={event => setFilter('channel_count', event.target.value ? Number(event.target.value) : null)} style={css(FILTER_SELECT_STYLE)}><option value="">All channels</option>{filterOptions.channel_counts.map(count => <option key={count} value={count}>{count} channels</option>)}</select>
+          : <PreviewSelect style={css(FILTER_SELECT_STYLE)}><option >All channels</option><option >48 channels</option><option >36 channels</option><option >24 channels</option></PreviewSelect>}
       </label>
-      <label style={css("display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500")}>Station
+      <label title="Station" style={css("display:flex;align-items:center")}>
         {filterOptions ? <select aria-label="Station filter" value={filters.station ?? ''} onChange={event => setFilter('station', event.target.value ? Number(event.target.value) : null)} style={css(FILTER_SELECT_STYLE)}><option value="">All stations</option>{filterOptions.stations.map(station => <option key={station} value={station}>Station {station}</option>)}</select>
           : <PreviewSelect style={css(FILTER_SELECT_STYLE)}><option >All stations</option><option >Station 1</option><option >Station 2</option><option >Station 3</option><option >Station 4</option></PreviewSelect>}
       </label>
-      <label style={css("display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500")}>Operator
-        {filterOptions ? <select aria-label="Operator filter" value={filters.operator ?? ''} onChange={event => setFilter('operator', event.target.value || null)} style={css("min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500")}><option value="">All operators</option>{filterOptions.operators.map(name => <option key={name} value={name}>{name}</option>)}</select>
-          : <PreviewSelect style={css("min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500")}><option >Anyone</option><option >Demo operator A</option><option >Demo operator B</option><option >Demo operator C</option></PreviewSelect>}
+      <label title="Operator" style={css("display:flex;align-items:center")}>
+        {filterOptions ? <select aria-label="Operator filter" value={filters.operator ?? ''} onChange={event => setFilter('operator', event.target.value || null)} style={css("min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500")}><option value="">All operators</option>{filterOptions.operators.map(name => <option key={name} value={name}>Operator {name}</option>)}</select>
+          : <PreviewSelect style={css("min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500")}><option >All operators</option><option >Demo operator A</option><option >Demo operator B</option><option >Demo operator C</option></PreviewSelect>}
       </label>
-      <div style={css("flex-basis:100%;height:0")} aria-hidden="true"></div>
-      <div role="group" aria-label="Run purpose" aria-describedby="overview-scope" style={css("display:flex;flex-wrap:wrap;align-items:center;gap:6px")}>
-        <span style={css("font-size:12.5px;color:var(--muted);font-weight:500;padding:0 4px 0 2px")}>Run purpose</span>
-        {purposes.map((p, index1) => <Fragment key={index1}>
-          <button type="button" aria-pressed={p.pressed} onClick={() => setState(current => ({ ...current, purp: togglePurpose(current.purp, p.value) }))} style={css(p.style)}>
-            <span style={css("width:14px;height:14px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;border:1.5px solid " + String(p.boxBorder) + ";background:" + String(p.boxBg))}><svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true" style={css("fill:none;stroke:#fff;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;opacity:" + String(p.checkOp))}><path d="M3 8.5l3.2 3L13 4.5"></path></svg></span>
-            {p.label}
-            <span
-              aria-label={`${livePurposeCounts ? livePurposeCounts[p.value] : p.count} runs from ${livePurposeCounts ? 'the live test-database 30-day window' : 'synthetic demo data'}`}
-              title={livePurposeCounts ? 'Live run count for the test-database 30-day window' : 'Synthetic demo run count'}
-              style={css("font-size:11.5px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums")}
-            >{livePurposeCounts ? livePurposeCounts[p.value] : p.count}</span>
-          </button>
-        </Fragment>)}
-      </div>
     </section>
 
     <LiveRunActivityCard purposes={state.purp} onPurposeCountsChange={updateLivePurposeCounts} />
