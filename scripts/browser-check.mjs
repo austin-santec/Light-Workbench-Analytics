@@ -1850,6 +1850,28 @@ try {
   assert.ok((await page.locator('body').innerText()).includes('queries run read-only against the authorized test database through the local backend, and are not logged'.replace('queries', 'Queries')));
   check('Live query library search, labels, and no-logging footer');
 
+  {
+    const editor = page.getByRole('textbox', { name: 'SQL query' });
+    const operatorSelect = page.getByLabel('Operator filter', { exact: true });
+    assert.deepEqual(await operatorSelect.locator('option').allTextContents(), ['All operators', 'DEMO-OPERATOR-A', 'DEMO-OPERATOR-B']);
+    await page.locator('.q-btn').filter({ hasText: 'Recent runs' }).click();
+    const plainRecentRuns = await editor.inputValue();
+    assert.ok(!plainRecentRuns.includes('tested_by'));
+    await operatorSelect.selectOption('DEMO-OPERATOR-A');
+    assert.ok((await editor.inputValue()).includes("WHERE tested_by = N'DEMO-OPERATOR-A'"));
+    await page.locator('.q-btn').filter({ hasText: 'Latest analyses' }).click();
+    assert.ok((await editor.inputValue()).includes("WHERE r.tested_by = N'DEMO-OPERATOR-A'"));
+    await editor.fill('SELECT 1 AS edited;');
+    await operatorSelect.selectOption('DEMO-OPERATOR-B');
+    assert.equal(await editor.inputValue(), 'SELECT 1 AS edited;');
+    await page.getByText('was left unchanged', { exact: false }).waitFor();
+    await page.locator('.q-btn').filter({ hasText: 'Recent runs' }).click();
+    assert.ok((await editor.inputValue()).includes("WHERE tested_by = N'DEMO-OPERATOR-B'"));
+    await operatorSelect.selectOption('');
+    assert.equal(await editor.inputValue(), plainRecentRuns);
+    check('Query console Operator adds and removes a tested_by condition on built-in examples and leaves edited SQL unchanged');
+  }
+
   await page.getByRole('button', { name: 'Dark mode', exact: true }).click();
   await page.reload();
   await page.getByRole('button', { name: 'Light mode', exact: true }).waitFor();

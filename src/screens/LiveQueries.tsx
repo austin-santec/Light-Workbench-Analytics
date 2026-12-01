@@ -7,16 +7,24 @@ import { PreviewButton } from '../components/PreviewControl';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { css } from '../lib/css';
 import { executeQuery, QueryConsoleError } from '../lib/api/queryConsole';
+import { loadFilterOptions } from '../lib/api/filterOptions';
+import { RUN_PURPOSES } from '../lib/api/runActivity';
 import type { QueryCell, QueryExecuteConnected, QuerySchemaConnected } from '../lib/api/queryConsole';
 import { RESULT_VIEWS } from '../mock/presentation';
 
 const DRAFT_KEY = 'lwa-query-console-draft';
 const HISTORY_KEY = 'lwa-query-console-history';
 
-const EXAMPLES = [
+// SQL string literal for an operator name (single quotes doubled); only ever inserted into the editor text.
+function operatorLiteral(operator: string): string {
+  return `N'${operator.replace(/'/g, "''")}'`;
+}
+
+// Built-in examples. With an operator chosen, each one keeps only runs tested by that operator (IL_RUNS.tested_by).
+const EXAMPLES: readonly { title: string; sql: (operator: string | null) => string }[] = [
   {
     title: 'Average test time by configuration',
-    sql: `SELECT
+    sql: operator => `SELECT
     s.switch_model,
     r.wavelength_mode,
     r.front_panel_channel_count AS channels,
@@ -27,24 +35,27 @@ JOIN dbo.UNIT_SWITCH_ASSIGNMENTS AS a ON a.assignment_id = r.assignment_id
 JOIN dbo.SWITCHES AS s ON s.switch_id = a.switch_id
 JOIN dbo.vw_RunTimingSummary AS t ON t.run_id = r.run_id
 WHERE r.run_ended_at_utc IS NOT NULL
-  AND r.run_started_at_utc >= DATEADD(DAY, -30, SYSUTCDATETIME())
+  AND r.run_started_at_utc >= DATEADD(DAY, -30, SYSUTCDATETIME())${operator === null ? '' : `
+  AND r.tested_by = ${operatorLiteral(operator)}`}
 GROUP BY s.switch_model, r.wavelength_mode, r.front_panel_channel_count
 ORDER BY s.switch_model, r.wavelength_mode, channels;`,
   },
   {
     title: 'Channels tested per day · last 30 days',
-    sql: `SELECT
+    sql: operator => `SELECT
     CONVERT(date, m.written_at_utc) AS test_date,
     COUNT_BIG(DISTINCT m.measurement_id) AS accepted_attempts
-FROM dbo.IL_MEASUREMENTS AS m
+FROM dbo.IL_MEASUREMENTS AS m${operator === null ? '' : `
+JOIN dbo.IL_RUNS AS r ON r.run_id = m.run_id`}
 WHERE m.measurement_role = 'logical_channel'
-  AND m.written_at_utc >= DATEADD(DAY, -30, SYSUTCDATETIME())
+  AND m.written_at_utc >= DATEADD(DAY, -30, SYSUTCDATETIME())${operator === null ? '' : `
+  AND r.tested_by = ${operatorLiteral(operator)}`}
 GROUP BY CONVERT(date, m.written_at_utc)
 ORDER BY test_date;`,
   },
   {
     title: 'Recent runs',
-    sql: `SELECT TOP (100)
+    sql: operator => `SELECT TOP (100)
     run_id,
     run_number,
     run_started_at_utc,
@@ -53,30 +64,48 @@ ORDER BY test_date;`,
     completion_status,
     run_purpose,
     analysis_status
-FROM dbo.IL_RUNS
+FROM dbo.IL_RUNS${operator === null ? '' : `
+WHERE tested_by = ${operatorLiteral(operator)}`}
 ORDER BY run_started_at_utc DESC, run_id DESC;`,
   },
   {
     title: 'Replacements per day',
-    sql: `SELECT
+    sql: operator => operator === null ? `SELECT
     CONVERT(date, replaced_at_utc) AS replacement_date,
     COUNT_BIG(*) AS replacement_events
 FROM dbo.CHANNEL_REPLACEMENTS
 WHERE replaced_at_utc >= DATEADD(DAY, -30, SYSUTCDATETIME())
 GROUP BY CONVERT(date, replaced_at_utc)
+ORDER BY replacement_date;` : `-- Replacements whose related run was tested by the operator; replacements without a related run are left out.
+SELECT
+    CONVERT(date, x.replaced_at_utc) AS replacement_date,
+    COUNT_BIG(*) AS replacement_events
+FROM dbo.CHANNEL_REPLACEMENTS AS x
+JOIN dbo.IL_RUNS AS r ON r.run_id = x.related_run_id
+WHERE x.replaced_at_utc >= DATEADD(DAY, -30, SYSUTCDATETIME())
+  AND r.tested_by = ${operatorLiteral(operator)}
+GROUP BY CONVERT(date, x.replaced_at_utc)
 ORDER BY replacement_date;`,
   },
   {
     title: 'Latest analyses',
-    sql: `SELECT TOP (100)
+    sql: operator => operator === null ? `SELECT TOP (100)
     analysis_id,
     run_id,
     analyzed_at_utc,
     result_status
 FROM dbo.REPLACEMENT_ANALYSES
-ORDER BY analyzed_at_utc DESC, analysis_id DESC;`,
+ORDER BY analyzed_at_utc DESC, analysis_id DESC;` : `SELECT TOP (100)
+    x.analysis_id,
+    x.run_id,
+    x.analyzed_at_utc,
+    x.result_status
+FROM dbo.REPLACEMENT_ANALYSES AS x
+JOIN dbo.IL_RUNS AS r ON r.run_id = x.run_id
+WHERE r.tested_by = ${operatorLiteral(operator)}
+ORDER BY x.analyzed_at_utc DESC, x.analysis_id DESC;`,
   },
-] as const;
+];
 
 type HistoryStatus = 'success' | 'rejected' | 'error' | 'cancelled';
 interface HistoryItem {
@@ -89,9 +118,9 @@ interface HistoryItem {
 
 function readDraft(): string {
   try {
-    return localStorage.getItem(DRAFT_KEY) || EXAMPLES[0].sql;
+    return localStorage.getItem(DRAFT_KEY) || EXAMPLES[0].sql(null);
   } catch {
-    return EXAMPLES[0].sql;
+    return EXAMPLES[0].sql(null);
   }
 }
 
@@ -146,6 +175,8 @@ export function LiveQueries({ schema }: { schema: QuerySchemaConnected }) {
   const [history, setHistory] = useState(readHistory);
   const [cursor, setCursor] = useState({ line: 1, column: 1 });
   const [notice, setNotice] = useState('');
+  const [operator, setOperator] = useState<string | null>(null);
+  const [operators, setOperators] = useState<string[] | null>(null);
   const requestRef = useRef<AbortController | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -154,6 +185,25 @@ export function LiveQueries({ schema }: { schema: QuerySchemaConnected }) {
   }, [sql]);
 
   useEffect(() => () => requestRef.current?.abort(), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadFilterOptions(RUN_PURPOSES, controller.signal)
+      .then(result => setOperators(result.data_source === 'test_database' ? result.operators : null))
+      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setOperators(null); });
+    return () => controller.abort();
+  }, []);
+
+  const changeOperator = (next: string | null) => {
+    const example = EXAMPLES.find(item => item.title === selectedTitle);
+    if (example && sql === example.sql(operator)) {
+      setSql(example.sql(next));
+      setNotice(next === null ? 'Operator condition removed from the example.' : 'Operator condition added to the example.');
+    } else {
+      setNotice('Your SQL was edited or came from history, so it was left unchanged. The operator applies when you load a built-in example.');
+    }
+    setOperator(next);
+  };
 
   const matchingExamples = EXAMPLES.filter(example => example.title.toLowerCase().includes(search.trim().toLowerCase()));
   const chartIndexes = useMemo(() => {
@@ -265,7 +315,7 @@ export function LiveQueries({ schema }: { schema: QuerySchemaConnected }) {
         {matchingExamples.length === 0 && <p role="status" className="empty-state">No query titles match your search.</p>}
         <div style={css('display:flex;flex-direction:column;gap:1px')}>
           <span style={css('padding:0 8px 5px;font-size:11.5px;font-weight:600;color:var(--muted);letter-spacing:0.06em;text-transform:uppercase')}>Built-in metrics</span>
-          {matchingExamples.map(example => <button key={example.title} type="button" className="q-btn" aria-pressed={selectedTitle === example.title} onClick={() => { setSelectedTitle(example.title); setSql(example.sql); setError(null); }} style={css(`display:block;width:100%;text-align:left;min-height:40px;padding:0 8px;border-radius:8px;border:none;cursor:pointer;font-size:13.5px;${selectedTitle === example.title ? 'background:color-mix(in srgb,var(--accent) 11%,var(--panel));color:var(--accent-ink);font-weight:600' : 'background:transparent;color:var(--ink2);font-weight:500'}`)}>{example.title}</button>)}
+          {matchingExamples.map(example => <button key={example.title} type="button" className="q-btn" aria-pressed={selectedTitle === example.title} onClick={() => { setSelectedTitle(example.title); setSql(example.sql(operator)); setError(null); }} style={css(`display:block;width:100%;text-align:left;min-height:40px;padding:0 8px;border-radius:8px;border:none;cursor:pointer;font-size:13.5px;${selectedTitle === example.title ? 'background:color-mix(in srgb,var(--accent) 11%,var(--panel));color:var(--accent-ink);font-weight:600' : 'background:transparent;color:var(--ink2);font-weight:500'}`)}>{example.title}</button>)}
         </div>
         <div style={css('display:flex;flex-direction:column;gap:4px')}>
           <span style={css('padding:0 8px 5px;font-size:11.5px;font-weight:600;color:var(--muted);letter-spacing:0.06em;text-transform:uppercase')}>Team queries</span>
@@ -297,6 +347,12 @@ export function LiveQueries({ schema }: { schema: QuerySchemaConnected }) {
               {running ? <button type="button" onClick={() => requestRef.current?.abort()} style={css('min-height:40px;padding:0 16px;border-radius:9px;border:1px solid var(--bad-fg);background:var(--bad-bg);color:var(--bad-fg);font-weight:600;font-size:13.5px;cursor:pointer')}>Cancel</button> : <button type="button" onClick={() => void runQuery()} disabled={!sql.trim()} style={css('min-height:40px;padding:0 16px;border-radius:9px;border:1px solid var(--accent);background:var(--accent);color:#fff;font-weight:600;font-size:13.5px;cursor:pointer;display:inline-flex;align-items:center;gap:8px')}>Run <span style={css('font-size:11px;font-weight:500;opacity:0.85;font-family:\'Geist Mono\',monospace')}>Ctrl ↵</span></button>}
             </div>
           </div>
+          {operators && <div className="query-operator-row" style={css('display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 16px;background:var(--panel2);border-bottom:1px solid var(--line2)')}>
+            <label style={css('display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);font-weight:500')}>Operator
+              <select aria-label="Operator filter" value={operator ?? ''} onChange={event => changeOperator(event.target.value || null)} style={css('min-height:36px;padding:0 8px;border-radius:7px;border:1px solid var(--line);background:var(--panel);font-size:13px;color:var(--ink)')}><option value="">All operators</option>{operators.map(name => <option key={name} value={name}>{name}</option>)}</select>
+            </label>
+            <span style={css('font-size:12px;color:var(--muted)')}>Adds a condition on the run's tested_by to the built-in examples. Choices come from the last 30 days.</span>
+          </div>}
           <textarea ref={textareaRef} aria-label="SQL query" value={sql} onChange={event => { setSql(event.target.value); updateCursor(); }} onSelect={updateCursor} onKeyDown={event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void runQuery(); } }} spellCheck={false} style={css('box-sizing:border-box;width:100%;min-height:330px;resize:vertical;border:0;padding:16px 20px;background:var(--code);color:var(--ink);font-family:\'Geist Mono\',monospace;font-size:13px;line-height:1.75;outline-offset:-3px')} />
           {error && <div role="alert" style={css('padding:10px 16px;background:var(--bad-bg);border-top:1px solid color-mix(in srgb,var(--bad-fg) 35%,transparent);color:var(--bad-fg);font-size:12.5px;font-family:\'Geist Mono\',monospace;overflow-wrap:anywhere')}>{error}</div>}
           <div style={css('display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:9px 16px;background:var(--panel2);border-top:1px solid var(--line2);font-size:12px;color:var(--muted)')}>
