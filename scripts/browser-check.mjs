@@ -1602,8 +1602,8 @@ try {
   check('Live counts combine across selected purposes; timing is refused for partial combinations and restored for all-purpose request');
   await page.getByRole('button', { name: 'Back to production only' }).click();
   await liveCard.getByText('Runs started').locator('..').getByText('2', { exact: true }).waitFor();
-  await page.getByRole('button', { name: /^Production / }).click();
-  assert.equal(await page.getByRole('button', { name: /^Production / }).getAttribute('aria-pressed'), 'true');
+  await page.locator('main').getByRole('button', { name: /^Production / }).click();
+  assert.equal(await page.locator('main').getByRole('button', { name: /^Production / }).getAttribute('aria-pressed'), 'true');
   check('Range and purpose filters update summary; final purpose cannot be deselected');
 
   const liveHistogramLabel = await page.getByRole('img', { name: /^Histogram of/ }).getAttribute('aria-label');
@@ -1911,6 +1911,42 @@ try {
   await visit('/unknown');
   await page.getByRole('heading', { name: 'Page not found' }).waitFor();
   check('Narrow query chart, unsupported unit deep link, and unknown route');
+
+  {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    runActivityMode = 'connected';
+    await visit('/');
+    const savedViews = page.getByRole('navigation', { name: 'Saved views', exact: true });
+    const viewButtons = () => savedViews.locator('.saved-view').allTextContents().then(names => names.map(name => name.trim()));
+    assert.deepEqual(await viewButtons(), ['OSX-150 · Last 30 days', 'Station 2 · This week', 'Production + Engineering · Last 30 days']);
+    const saveButton = savedViews.getByRole('button', { name: /Save current view|Current view is saved/ });
+    assert.equal(await saveButton.isDisabled(), false);
+    await savedViews.getByRole('button', { name: 'Station 2 · This week', exact: true }).click();
+    await page.getByRole('button', { name: 'This week', exact: true }).and(page.locator('[aria-pressed="true"]')).waitFor();
+    assert.equal(await page.getByLabel('Station filter', { exact: true }).inputValue(), '2');
+    assert.equal(await savedViews.getByRole('button', { name: 'Station 2 · This week', exact: true }).getAttribute('aria-pressed'), 'true');
+    await savedViews.getByRole('button', { name: 'Current view is saved' }).waitFor();
+    assert.equal(await saveButton.isDisabled(), true);
+    for (let attempt = 0; attempt < 100 && stationSummaryRequests.at(-1)?.searchParams.get('station') !== '2'; attempt += 1) await page.waitForTimeout(50);
+    assert.equal(stationSummaryRequests.at(-1).searchParams.get('station'), '2');
+    await page.getByLabel('Mode filter', { exact: true }).selectOption('SM');
+    await savedViews.getByRole('button', { name: 'Save current view' }).click();
+    await savedViews.getByRole('button', { name: 'SM · Station 2 · This week', exact: true }).and(page.locator('[aria-pressed="true"]')).waitFor();
+    await savedViews.getByRole('button', { name: 'Delete saved view Production + Engineering · Last 30 days' }).click();
+    assert.deepEqual(await viewButtons(), ['OSX-150 · Last 30 days', 'Station 2 · This week', 'SM · Station 2 · This week']);
+    await page.reload();
+    await page.locator('h1').waitFor();
+    assert.deepEqual(await viewButtons(), ['OSX-150 · Last 30 days', 'Station 2 · This week', 'SM · Station 2 · This week']);
+    assert.equal(await savedViews.locator('[aria-pressed="true"]').count(), 0);
+    for (const name of ['OSX-150 · Last 30 days', 'Station 2 · This week', 'SM · Station 2 · This week']) {
+      await savedViews.getByRole('button', { name: `Delete saved view ${name}` }).click();
+    }
+    await savedViews.getByText('No saved views yet.').waitFor();
+    await page.reload();
+    await savedViews.getByText('No saved views yet.').waitFor();
+    await page.evaluate(() => localStorage.removeItem('lwa-saved-views'));
+    check('Overview saved views apply range and filters, save the current view, delete samples, and persist across reloads');
+  }
 
   // Isolate deliberate failed/delayed imports from the normal no-error diagnostics.
   const recoveryPage = await browser.newPage();

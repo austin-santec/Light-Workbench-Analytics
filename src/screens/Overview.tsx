@@ -1,3 +1,4 @@
+import { onApplySavedView, publishOverviewView } from '../lib/savedViews';
 import { ConfigurationTable } from './ConfigurationTable';
 import { TIME_RANGES, PRODUCTION_ONLY, PURPOSES, formatDuration, sparkline, togglePurpose } from '../mock/presentation';
 import { PreviewButton, PreviewSelect } from '../components/PreviewControl';
@@ -265,6 +266,14 @@ export default function Overview() {
  const [filters, setFilters] = useState<ReportFilters>(NO_FILTERS);
  const [filterOptions, setFilterOptions] = useState<FilterOptionsConnectedResponse | null>(null);
  const setFilter = <K extends keyof ReportFilters>(key: K, value: ReportFilters[K]) => setFilters(current => ({ ...current, [key]: value }));
+ useEffect(() => {
+   publishOverviewView({ range: state.range, purposes: selectedPurposes, filters });
+ }, [filters, selectedPurposes, state.range]);
+ useEffect(() => () => publishOverviewView(null), []);
+ useEffect(() => onApplySavedView(view => {
+   setState(current => ({ ...current, range: view.range, purp: { production: view.purposes.includes('production'), engineering: view.purposes.includes('engineering'), training: view.purposes.includes('training'), calibration: view.purposes.includes('calibration') } }));
+   setFilters({ ...view.filters });
+ }), []);
  useEffect(() => {
    const controller = new AbortController();
    loadFilterOptions(selectedPurposes, controller.signal)

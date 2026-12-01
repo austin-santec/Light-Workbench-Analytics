@@ -53,7 +53,14 @@ button:disabled,select:disabled,input:disabled { cursor:default; }
 .main-navigation .nav-a { display:flex; align-items:center; gap:11px; min-height:44px; padding:0 10px; border-radius:9px; text-decoration:none; font-weight:500; color:var(--ink2); }
 .main-navigation .nav-a > svg { flex-shrink:0; }
 .main-navigation .nav-a[aria-current='page'] { font-weight:600; background:color-mix(in srgb,var(--primary) 11%,var(--panel)); color:var(--accent-ink); }
-.saved-view { display:flex; align-items:center; gap:10px; min-height:40px; padding:0 10px; color:var(--muted); font-size:13.5px; }
+.saved-view-row { display:flex; align-items:center; gap:2px; }
+.saved-view { flex:1; min-width:0; display:flex; align-items:center; gap:10px; min-height:40px; padding:4px 10px; border:0; border-radius:9px; background:transparent; color:var(--ink2); font-size:13.5px; text-align:left; cursor:pointer; }
+.saved-view:hover,.saved-view-delete:hover { background:var(--panel2); }
+.saved-view[aria-pressed='true'] { font-weight:600; background:color-mix(in srgb,var(--primary) 11%,var(--panel)); color:var(--accent-ink); }
+.saved-view-delete { flex-shrink:0; width:32px; min-height:32px; border:0; border-radius:8px; background:transparent; color:var(--muted); font-size:17px; line-height:1; cursor:pointer; }
+.saved-view-save { margin:6px 4px 0; min-height:36px; padding:0 10px; border:1px solid var(--line); border-radius:9px; background:var(--panel); color:var(--ink2); font-size:12.5px; font-weight:600; cursor:pointer; }
+.saved-view-save:disabled { cursor:default; color:var(--muted); }
+.saved-views-empty,.saved-views-note { padding:2px 10px; color:var(--muted); font-size:12px; }
 .saved-view > span { width:8px; height:8px; border-radius:2px; flex-shrink:0; }
 .example-units .nav-a { display:flex; align-items:center; justify-content:space-between; min-height:40px; padding:0 10px; border-radius:9px; text-decoration:none; color:var(--ink2); font-size:13px; font-family:'Geist Mono',monospace; }
 .example-units .nav-a > span { width:7px; height:7px; border-radius:50%; }
