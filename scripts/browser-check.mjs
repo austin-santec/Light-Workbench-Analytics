@@ -822,9 +822,17 @@ page.on('requestfailed', request => {
   if (!expectedUnmountCancellation) errors.push(`Request failed: ${request.url()} ${request.failure()?.errorText}`);
 });
 const check = label => { checks.push(label); console.log(`PASS ${label}`); };
-const visit = async route => {
+// Overview opens on Last 30 days; the value checks below use the accepted Today demo values, so switch after asserting the default.
+const overviewFromDefaultToToday = async target => {
+  await target.getByRole('button', { name: 'Last 30 days', exact: true }).and(target.locator('[aria-pressed="true"]')).waitFor();
+  await target.getByRole('button', { name: 'Today', exact: true }).click();
+  await target.getByRole('button', { name: 'Today', exact: true }).and(target.locator('[aria-pressed="true"]')).waitFor();
+};
+const visit = async (route, { today = true } = {}) => {
   await page.goto(`${base}/#${route}`);
   await page.locator('h1').waitFor();
+  if (route === '/' && today) await overviewFromDefaultToToday(page);
+  if (route === '/' && !today) await page.getByRole('button', { name: 'Last 30 days', exact: true }).and(page.locator('[aria-pressed="true"]')).waitFor();
   if (route === '/queries' && runActivityMode === 'connected') await page.getByText('Live · test database', { exact: true }).first().waitFor();
 };
 const assertText = async (locator, text) => assert.ok((await locator.innerText()).includes(text), `Expected ${text}`);
@@ -1022,6 +1030,7 @@ try {
   runActivityMode = 'connected';
   await page.reload();
   await page.locator('h1').waitFor();
+  await overviewFromDefaultToToday(page);
   await page.getByText('Sunday, November 22, 2026', { exact: true }).waitFor();
   await page.getByText('Test database · read 11:30 PM Pacific', { exact: true }).waitFor();
   await liveCard.getByRole('button', { name: 'Refresh live data' }).click();
@@ -1839,7 +1848,7 @@ try {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
       for (const route of ['/', '/failures', '/unit', '/queries']) {
         await page.goto('about:blank');
-        await visit(route);
+        await visit(route, { today: false });
         await page.evaluate(() => document.fonts.ready);
         assert.equal(await page.locator('h1').count(), 1);
         const active = page.getByRole('navigation', { name: 'Main', exact: true }).locator('[aria-current="page"]');

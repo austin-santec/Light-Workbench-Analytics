@@ -237,7 +237,7 @@ function pacificHeader(extractedAtUtc: string) {
 }
 
 export default function Overview() {
- const [state, setState] = useState<OverviewState>({ range: 'today', cfg: 0, purp: { production: true, engineering: false, training: false, calibration: false } });
+ const [state, setState] = useState<OverviewState>({ range: 'month', cfg: 0, purp: { production: true, engineering: false, training: false, calibration: false } });
  const [livePurposeCounts, setLivePurposeCounts] = useState<Record<Purpose, number> | null>(null);
  const [channelActivity, setChannelActivity] = useState<ChannelActivityState>({ kind: 'loading' });
  const [channelRefresh, setChannelRefresh] = useState(0);
