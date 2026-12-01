@@ -1764,7 +1764,9 @@ try {
     const filterRow = page.getByRole('group', { name: 'Unit search filters' });
     await filterRow.waitFor();
     assert.deepEqual(await filterRow.getByLabel('Period filter', { exact: true }).locator('option').allTextContents(), ['Any time', 'Last 30 days', 'This week', 'Yesterday', 'Today']);
-    assert.deepEqual(await filterRow.getByLabel('Run purpose filter', { exact: true }).locator('option').allTextContents(), ['All purposes', 'Production', 'Engineering', 'Production + engineering', 'Training', 'Calibration']);
+    assert.deepEqual(await filterRow.getByLabel('Run purpose filter', { exact: true }).locator('option').allTextContents(), ['All purposes', 'Production', 'Engineering', 'Prod + eng', 'Training', 'Calibration']);
+    assert.deepEqual(await filterRow.getByLabel('Channels filter', { exact: true }).locator('option').allTextContents().then(names => names.slice(0, 1)), ['All channels']);
+    assert.equal(await filterRow.getByLabel('Operator filter', { exact: true }).locator('option').nth(1).textContent(), 'Operator DEMO-OPERATOR-A');
     assert.equal(await filterRow.getByRole('button', { name: 'Clear filters' }).isDisabled(), true);
     const lastSearchMatches = async (expected, label) => {
       for (let attempt = 0; attempt < 100; attempt += 1) {

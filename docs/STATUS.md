@@ -1,3 +1,9 @@
+# Unit lookup filter row on one line
+
+Updated December 1, 2026. Frontend only. The live Unit lookup filter row drops its outside labels like Overview (each select keeps its accessible name and a tooltip), uses self-describing options ("All channels", "48 channels", "Operator …"), shortens the combined purpose option to "Prod + eng" so the native select stays narrow, and labels the clear button "Clear" (accessible name "Clear filters"). Controls are 40 px instead of 44 px with 8 px gaps. At 1280 px the row is one line, 40 px tall; narrower screens wrap.
+
+Verification: typecheck, lint, build and `npm.cmd run test:browser` (**46 checks**, updated option text) passed. In the pane against the test database at 1280 px: one row; Station 2 listed 8 units over any time, and Clear reset the filters and emptied the list.
+
 # Overview filter bar on one line
 
 Updated December 1, 2026. Frontend only. To save height, the Overview filter bar is now one row at desktop widths: the Time range buttons are a **Period** select, and Run purpose is a menu button that opens the same multi-select checkboxes with their run counts (Escape or a click outside closes it; at least one purpose stays selected). The outside "Model/Mode/…" labels were removed; options name themselves ("All channels", "48 channels", "Operator …") and each control keeps its accessible name and a tooltip. At 1280 px the bar is 58 px tall instead of 106 px; it still wraps on narrower screens without sideways scrolling.
