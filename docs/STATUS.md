@@ -1,3 +1,9 @@
+# Failures saved views
+
+Updated December 1, 2026. Frontend only. The sidebar **Saved views** section now appears on Failures as well as Overview, with a separate list per page kept in this browser (Overview keeps its original storage key, so existing views carry over; Failures starts with the same three deletable samples). A Failures view stores the header Period, Run purpose and all five filters, including Operator; applying one sets the header and reloads every live panel, and the matching view is highlighted. The backend and API contract are unchanged.
+
+Verification: typecheck, lint, build and `npm.cmd run test:browser` (**46 checks**, including Failures views applying period, purpose, station and operator, saving with an operator, persisting across reloads, and staying separate from the Overview list) passed. Live (test database): saving a Failures view with Station 2, This week and one operator, resetting the header and applying the view restored all three; all five live Failures panels requested `this_week`, station 2 and that operator, and `failure-concentration` answered from the test database echoing the same filters. The pane's saved-view storage was reset afterward. Not verified: the dark theme in the pane.
+
 # Query console operator condition
 
 Updated December 1, 2026. The connected Query console has an **Operator** select (choices from `filter-options` over all purposes, last 30 days). Frontend only, as the owner chose: choosing an operator rewrites the loaded built-in example with a literal `tested_by = N'…'` condition on the run (single quotes doubled); replacements reach the run through `related_run_id` (replacements without one are left out) and analyses through `run_id`. Loading an example uses the current operator; clearing the operator restores the original example text. SQL that was edited or loaded from history is never rewritten, and a notice says so. The backend, statement guard and console contract are unchanged.

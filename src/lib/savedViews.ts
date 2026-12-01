@@ -2,7 +2,7 @@ import { NO_FILTERS, validReportFilters, type ReportFilters } from './api/report
 import { PURPOSES } from '../mock/presentation';
 import type { Purpose, TimeRange } from '../types';
 
-// Overview saved views: a named range + run purposes + shared filters, kept only in this browser.
+// Saved views for Overview and Failures: a named range + run purposes + shared filters, kept only in this browser, one list per page.
 export interface OverviewView {
   range: TimeRange;
   purposes: Purpose[];
@@ -14,11 +14,13 @@ export interface SavedView extends OverviewView {
   name: string;
 }
 
-export const SAVED_VIEWS_KEY = 'lwa-saved-views';
+export type ViewScope = 'overview' | 'failures';
+/** Overview keeps its original key so views saved before Failures had its own list still load. */
+export const SAVED_VIEWS_KEYS: Record<ViewScope, string> = { overview: 'lwa-saved-views', failures: 'lwa-saved-views-failures' };
 export const SAVED_VIEWS_LIMIT = 12;
-const CHANGE_EVENT = 'lwa-saved-views-change';
-const APPLY_EVENT = 'lwa-apply-saved-view';
-const CURRENT_EVENT = 'lwa-overview-view';
+const changeEvent = (scope: ViewScope) => `lwa-saved-views-change-${scope}`;
+const applyEvent = (scope: ViewScope) => `lwa-apply-saved-view-${scope}`;
+const currentEvent = (scope: ViewScope) => `lwa-page-view-${scope}`;
 const RANGES: readonly TimeRange[] = ['today', 'yesterday', 'week', 'month'];
 const RANGE_LABEL: Record<TimeRange, string> = { today: 'Today', yesterday: 'Yesterday', week: 'This week', month: 'Last 30 days' };
 const PURPOSE_LABEL: Record<Purpose, string> = { production: 'Production', engineering: 'Engineering', training: 'Training', calibration: 'Calibration' };
@@ -30,8 +32,8 @@ export const SAMPLE_VIEWS: readonly SavedView[] = [
   { id: 'sample-purposes', name: 'Production + Engineering · Last 30 days', range: 'month', purposes: ['production', 'engineering'], filters: NO_FILTERS },
 ];
 
-let memoryViews: SavedView[] | null = null;
-let latestOverviewView: OverviewView | null = null;
+const memoryViews: Record<ViewScope, SavedView[] | null> = { overview: null, failures: null };
+const latestPageView: Record<ViewScope, OverviewView | null> = { overview: null, failures: null };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -65,10 +67,11 @@ function isSavedView(value: unknown): value is SavedView {
     && validReportFilters(filters as unknown as ReportFilters);
 }
 
-export function readSavedViews(): SavedView[] {
-  if (memoryViews) return memoryViews;
+export function readSavedViews(scope: ViewScope): SavedView[] {
+  const memory = memoryViews[scope];
+  if (memory) return memory;
   try {
-    const raw = localStorage.getItem(SAVED_VIEWS_KEY);
+    const raw = localStorage.getItem(SAVED_VIEWS_KEYS[scope]);
     if (raw === null) return [...SAMPLE_VIEWS];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -79,15 +82,15 @@ export function readSavedViews(): SavedView[] {
   }
 }
 
-export function writeSavedViews(views: SavedView[]): void {
+export function writeSavedViews(scope: ViewScope, views: SavedView[]): void {
   try {
-    localStorage.setItem(SAVED_VIEWS_KEY, JSON.stringify(views));
-    memoryViews = null;
+    localStorage.setItem(SAVED_VIEWS_KEYS[scope], JSON.stringify(views));
+    memoryViews[scope] = null;
   } catch {
     // Storage unavailable (private window, blocked site data): keep the list for this page session only.
-    memoryViews = views;
+    memoryViews[scope] = views;
   }
-  window.dispatchEvent(new CustomEvent(CHANGE_EVENT));
+  window.dispatchEvent(new CustomEvent(changeEvent(scope)));
 }
 
 export function sameView(a: OverviewView, b: OverviewView): boolean {
@@ -118,34 +121,41 @@ export function createSavedView(view: OverviewView): SavedView {
   return { id, name: viewName(view), range: view.range, purposes: normalizedPurposes(view.purposes), filters: { ...view.filters } };
 }
 
-export function onSavedViewsChange(listener: () => void): () => void {
-  const storage = (event: StorageEvent) => { if (event.key === SAVED_VIEWS_KEY) listener(); };
-  window.addEventListener(CHANGE_EVENT, listener);
+export function onSavedViewsChange(scope: ViewScope, listener: () => void): () => void {
+  const storage = (event: StorageEvent) => { if (event.key === SAVED_VIEWS_KEYS[scope]) listener(); };
+  window.addEventListener(changeEvent(scope), listener);
   window.addEventListener('storage', storage);
-  return () => { window.removeEventListener(CHANGE_EVENT, listener); window.removeEventListener('storage', storage); };
+  return () => { window.removeEventListener(changeEvent(scope), listener); window.removeEventListener('storage', storage); };
 }
 
-/** Overview publishes its current range, purposes and filters so the sidebar can save or highlight them. */
-export function publishOverviewView(view: OverviewView | null): void {
-  latestOverviewView = view;
-  window.dispatchEvent(new CustomEvent(CURRENT_EVENT));
+/** The page publishes its current range, purposes and filters so the sidebar can save or highlight them. */
+export function publishPageView(scope: ViewScope, view: OverviewView | null): void {
+  latestPageView[scope] = view;
+  window.dispatchEvent(new CustomEvent(currentEvent(scope)));
 }
 
-export function currentOverviewView(): OverviewView | null {
-  return latestOverviewView;
+/** Stable subscribe/getSnapshot pairs for useSyncExternalStore, one per page. */
+const pageViewStores = (['overview', 'failures'] as const).reduce((stores, scope) => ({
+  ...stores,
+  [scope]: {
+    subscribe: (listener: () => void) => {
+      window.addEventListener(currentEvent(scope), listener);
+      return () => window.removeEventListener(currentEvent(scope), listener);
+    },
+    getSnapshot: () => latestPageView[scope],
+  },
+}), {} as Record<ViewScope, { subscribe: (listener: () => void) => () => void; getSnapshot: () => OverviewView | null }>);
+
+export function pageViewStore(scope: ViewScope) {
+  return pageViewStores[scope];
 }
 
-export function onOverviewViewChange(listener: () => void): () => void {
-  window.addEventListener(CURRENT_EVENT, listener);
-  return () => window.removeEventListener(CURRENT_EVENT, listener);
+export function applySavedView(scope: ViewScope, view: OverviewView): void {
+  window.dispatchEvent(new CustomEvent<OverviewView>(applyEvent(scope), { detail: { range: view.range, purposes: [...view.purposes], filters: { ...view.filters } } }));
 }
 
-export function applySavedView(view: OverviewView): void {
-  window.dispatchEvent(new CustomEvent<OverviewView>(APPLY_EVENT, { detail: { range: view.range, purposes: [...view.purposes], filters: { ...view.filters } } }));
-}
-
-export function onApplySavedView(listener: (view: OverviewView) => void): () => void {
+export function onApplySavedView(scope: ViewScope, listener: (view: OverviewView) => void): () => void {
   const handler = (event: Event) => listener((event as CustomEvent<OverviewView>).detail);
-  window.addEventListener(APPLY_EVENT, handler);
-  return () => window.removeEventListener(APPLY_EVENT, handler);
+  window.addEventListener(applyEvent(scope), handler);
+  return () => window.removeEventListener(applyEvent(scope), handler);
 }

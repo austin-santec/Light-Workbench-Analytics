@@ -14,6 +14,7 @@ import { groupFailingUnitReasons } from '../lib/failingUnitReasons';
 import { failureKpiTiles, loadFailureKpis, type FailureKpisConnectedResponse } from '../lib/api/failureKpis';
 import { loadFilterOptions, type FilterOptionsConnectedResponse } from '../lib/api/filterOptions';
 import { NO_FILTERS, type ReportFilters } from '../lib/api/reportFilters';
+import { onApplySavedView, publishPageView } from '../lib/savedViews';
 import type { Purpose } from '../types';
 import { loadUnitOutcomesWeekly, unitOutcomeGeometry, UNIT_OUTCOMES_EXCLUDED_KEYS, type UnitOutcomesExcludedKey, type UnitOutcomesWeeklyConnectedResponse } from '../lib/api/unitOutcomesWeekly';
 
@@ -167,6 +168,22 @@ export default function Failures() {
    clearLive(true);
    setFilters(current => ({ ...current, [key]: value }));
  };
+ useEffect(() => {
+   publishPageView('failures', { range: liveRange, purposes: [...purposes], filters });
+ }, [filters, liveRange, purposes]);
+ useEffect(() => () => publishPageView('failures', null), []);
+ useEffect(() => onApplySavedView('failures', view => {
+   // Failures offers fixed purpose choices; a view saved here always matches one of them.
+   const match = PURPOSE_CHOICES.find(item => item.purposes.length === view.purposes.length && item.purposes.every(purpose => view.purposes.includes(purpose)));
+   setUnitStatus(null);
+   setRecommendationUsage(null);
+   setFailureConcentration(null);
+   setFailureKpis(null);
+   setUnitOutcomes(null);
+   setLiveRange(view.range);
+   setPurposeChoice(match?.key ?? 'production');
+   setFilters({ ...view.filters });
+ }), []);
  const refreshUnitStatus = () => {
    setUnitStatus(null);
    setUnitStatusRefresh(value => value + 1);

@@ -1998,6 +1998,41 @@ try {
     check('Overview saved views apply range and filters, save the current view, delete samples, and persist across reloads');
   }
 
+  {
+    await page.evaluate(() => { localStorage.removeItem('lwa-saved-views'); localStorage.removeItem('lwa-saved-views-failures'); });
+    await visit('/failures');
+    const savedViews = page.getByRole('navigation', { name: 'Saved views', exact: true });
+    const viewButtons = () => savedViews.locator('.saved-view').allTextContents().then(names => names.map(name => name.trim()));
+    assert.deepEqual(await viewButtons(), ['OSX-150 · Last 30 days', 'Station 2 · This week', 'Production + Engineering · Last 30 days']);
+    await savedViews.getByRole('button', { name: 'Production + Engineering · Last 30 days', exact: true }).click();
+    assert.equal(await page.getByLabel('Run purpose filter', { exact: true }).inputValue(), 'production_engineering');
+    await savedViews.getByRole('button', { name: 'Station 2 · This week', exact: true }).click();
+    assert.equal(await page.getByLabel('Period filter', { exact: true }).inputValue(), 'week');
+    assert.equal(await page.getByLabel('Run purpose filter', { exact: true }).inputValue(), 'production');
+    assert.equal(await page.getByLabel('Station filter', { exact: true }).inputValue(), '2');
+    for (let attempt = 0; attempt < 100 && failureConcentrationRequests.at(-1)?.searchParams.get('station') !== '2'; attempt += 1) await page.waitForTimeout(50);
+    assert.equal(failureConcentrationRequests.at(-1).searchParams.get('station'), '2');
+    await page.getByLabel('Operator filter', { exact: true }).selectOption('DEMO-OPERATOR-A');
+    await savedViews.getByRole('button', { name: 'Save current view' }).click();
+    const operatorView = savedViews.getByRole('button', { name: 'Station 2 · DEMO-OPERATOR-A · This week', exact: true });
+    await operatorView.and(page.locator('[aria-pressed="true"]')).waitFor();
+    await savedViews.getByRole('button', { name: 'Delete saved view OSX-150 · Last 30 days' }).click();
+    await page.getByLabel('Operator filter', { exact: true }).selectOption('');
+    await page.getByLabel('Period filter', { exact: true }).selectOption('month');
+    await operatorView.click();
+    assert.equal(await page.getByLabel('Operator filter', { exact: true }).inputValue(), 'DEMO-OPERATOR-A');
+    assert.equal(await page.getByLabel('Period filter', { exact: true }).inputValue(), 'week');
+    for (let attempt = 0; attempt < 100 && failureConcentrationRequests.at(-1)?.searchParams.get('operator') !== 'DEMO-OPERATOR-A'; attempt += 1) await page.waitForTimeout(50);
+    assert.equal(failureConcentrationRequests.at(-1).searchParams.get('operator'), 'DEMO-OPERATOR-A');
+    await page.reload();
+    await page.locator('h1').waitFor();
+    assert.deepEqual(await viewButtons(), ['Station 2 · This week', 'Production + Engineering · Last 30 days', 'Station 2 · DEMO-OPERATOR-A · This week']);
+    await visit('/');
+    assert.deepEqual(await viewButtons(), ['OSX-150 · Last 30 days', 'Station 2 · This week', 'Production + Engineering · Last 30 days']);
+    await page.evaluate(() => { localStorage.removeItem('lwa-saved-views'); localStorage.removeItem('lwa-saved-views-failures'); });
+    check('Failures saved views keep their own list, apply period, purpose, station and operator, and persist across reloads');
+  }
+
   // Isolate deliberate failed/delayed imports from the normal no-error diagnostics.
   const recoveryPage = await browser.newPage();
   let releaseImport;

@@ -4,15 +4,15 @@ import { liveUnitLink, NAV_ITEMS, unitLink } from '../../lib/routes';
 import {
   applySavedView,
   createSavedView,
-  currentOverviewView,
-  onOverviewViewChange,
   onSavedViewsChange,
+  pageViewStore,
   readSavedViews,
   sameView,
   SAVED_VIEWS_LIMIT,
   writeSavedViews,
   type OverviewView,
   type SavedView,
+  type ViewScope,
 } from '../../lib/savedViews';
 
 const RECENT_UNITS_KEY = 'lwa-recent-live-units';
@@ -46,19 +46,20 @@ function NavigationIcon({ screen }: { screen: ScreenId }) {
 
 const VIEW_COLORS = ['var(--o1)', 'var(--o3)', 'var(--o2)'];
 
-function SavedViews() {
-  const [views, setViews] = useState<SavedView[]>(readSavedViews);
-  const current: OverviewView | null = useSyncExternalStore(onOverviewViewChange, currentOverviewView);
-  useEffect(() => onSavedViewsChange(() => setViews(readSavedViews())), []);
+function SavedViews({ scope }: { scope: ViewScope }) {
+  const [views, setViews] = useState<SavedView[]>(() => readSavedViews(scope));
+  const store = pageViewStore(scope);
+  const current: OverviewView | null = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  useEffect(() => onSavedViewsChange(scope, () => setViews(readSavedViews(scope))), [scope]);
   const alreadySaved = current !== null && views.some(view => sameView(view, current));
   const full = views.length >= SAVED_VIEWS_LIMIT;
-  const save = () => { if (current && !alreadySaved && !full) writeSavedViews([...views, createSavedView(current)]); };
-  const remove = (id: string) => writeSavedViews(views.filter(view => view.id !== id));
+  const save = () => { if (current && !alreadySaved && !full) writeSavedViews(scope, [...views, createSavedView(current)]); };
+  const remove = (id: string) => writeSavedViews(scope, views.filter(view => view.id !== id));
   return <nav aria-label="Saved views" className="saved-views">
     <span className="navigation-heading">Saved views</span>
     {views.length === 0 && <span className="saved-views-empty">No saved views yet.</span>}
     {views.map((view, index) => <div key={view.id} className="saved-view-row">
-      <button type="button" className="saved-view" aria-pressed={current !== null && sameView(view, current)} onClick={() => applySavedView(view)} title={`Apply ${view.name}`}>
+      <button type="button" className="saved-view" aria-pressed={current !== null && sameView(view, current)} onClick={() => applySavedView(scope, view)} title={`Apply ${view.name}`}>
         <span style={{ background: VIEW_COLORS[index % VIEW_COLORS.length] }} aria-hidden="true" />{view.name}
       </button>
       <button type="button" className="saved-view-delete" aria-label={`Delete saved view ${view.name}`} title="Delete saved view" onClick={() => remove(view.id)}>×</button>
@@ -101,7 +102,8 @@ export function Sidebar({ active }: { active?: ScreenId }) {
         <NavigationIcon screen={item.id} />{item.label}
       </a>)}
     </nav>
-    {active === 'overview' && <SavedViews />}
+    {active === 'overview' && <SavedViews key="overview" scope="overview" />}
+    {active === 'failures' && <SavedViews key="failures" scope="failures" />}
     {active === 'unit' && (liveUnits ? <nav aria-label="Recently viewed live units" className="example-units">
       <span className="navigation-heading">Recently viewed live units</span>
       {recentUnits.length === 0 && <span className="recent-units-empty">Open a unit to add it here.</span>}
