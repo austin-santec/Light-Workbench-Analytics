@@ -1056,16 +1056,44 @@ class UnitDetail(BaseModel):
     updated_at_utc: AwareDatetime
 
 
+class SwitchCliFirmware(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: str
+    build_date: str | None
+    built_by: str | None
+    build_hash: str | None
+    firmware_type: str | None
+    queried_at_utc: AwareDatetime
+    source_command: Literal["fw"]
+    raw_text: str
+
+    @field_validator("version", "raw_text")
+    @classmethod
+    def required_text_is_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Firmware text is required")
+        return value
+
+
 class UnitAssignment(BaseModel):
     assignment_id: int = Field(gt=0)
     switch_serial: str
     switch_model: str
     firmware_version: str | None
+    cli_firmware_status: Literal["available", "not_recorded", "invalid"]
+    cli_firmware: SwitchCliFirmware | None
     installed_at_utc: AwareDatetime
     installed_by: str
     removed_at_utc: AwareDatetime | None
     removed_by: str | None
     removal_reason: str | None
+
+    @model_validator(mode="after")
+    def cli_firmware_matches_status(self) -> Self:
+        if (self.cli_firmware_status == "available") != (self.cli_firmware is not None):
+            raise ValueError("CLI firmware status and value are inconsistent")
+        return self
 
 
 class RunVoidInfo(BaseModel):

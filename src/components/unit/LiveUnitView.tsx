@@ -14,6 +14,7 @@ import {
   type Classification,
   type ReplacementAnalysisItem,
   type RunChannelsConnectedResponse,
+  type UnitAssignment,
   type UnitDetailConnectedResponse,
   type UnitRun,
   type UnitSearchConnectedResponse,
@@ -174,6 +175,7 @@ function HeaderCard({ detail, selectedRun, hardware }: { detail: UnitDetailConne
     {latestAnalysis && <div className="live-unit-analysis-note"><strong>Saved analysis: {savedAnalysisLabel(latestAnalysis.result_status)}</strong><span>This is historical analysis evidence, not a final manufacturing disposition.</span></div>}
     <dl className="live-unit-summary">
       <div><dt>Active switch</dt><dd>{activeAssignment?.switch_serial ?? '—'} · {activeAssignment?.switch_model ?? '—'} · firmware {activeAssignment?.firmware_version ?? '—'}</dd></div>
+      <div><dt>Switch CLI firmware</dt><dd>{activeAssignment ? cliFirmwareSummary(activeAssignment) : '—'}</dd></div>
       <div><dt>Runs by purpose</dt><dd>{(['production', 'engineering', 'training', 'calibration'] as Purpose[]).map(purpose => `${counts[purpose]} ${purposeLabels[purpose]}`).join(' · ')}</dd></div>
       <div><dt>Selected run</dt><dd>{selectedRun ? `Run ${selectedRun.run_number} · ${humanize(selectedRun.completion_status)} · ${humanize(selectedRun.analysis_status)}` : '—'}</dd></div>
       <div><dt>Station / tester</dt><dd>{selectedRun ? `${selectedRun.station_number === null ? 'Station —' : `Station ${selectedRun.station_number}`} · ${selectedRun.tested_by}` : '—'}</dd></div>
@@ -183,6 +185,39 @@ function HeaderCard({ detail, selectedRun, hardware }: { detail: UnitDetailConne
       <div><dt>Assignment history</dt><dd>{detail.assignments.length}{detail.assignments_incomplete ? '+' : ''} recorded assignment{detail.assignments.length === 1 ? '' : 's'}</dd></div>
     </dl>
   </section>;
+}
+
+function cliFirmwareSummary(assignment: UnitAssignment): string {
+  if (assignment.cli_firmware_status === 'not_recorded' || assignment.cli_firmware === null) return assignment.cli_firmware_status === 'invalid' ? 'Saved value could not be read' : 'Not recorded';
+  const firmware = assignment.cli_firmware;
+  return [firmware.version, firmware.firmware_type, firmware.build_date ? `built ${firmware.build_date}` : null].filter(Boolean).join(' · ');
+}
+
+/** One row per assigned switch (active first): the latest successful `fw` reading saved on that switch. */
+function SwitchFirmware({ detail }: { detail: UnitDetailConnectedResponse }) {
+  const assignments = [...detail.assignments].sort((a, b) => Number(a.removed_at_utc !== null) - Number(b.removed_at_utc !== null));
+  return <Panel title="Switch firmware" detail="Latest successful CLI fw reading saved on each switch. It belongs to the switch, so a switch moved between units keeps its value." className="switch-firmware">
+    {assignments.length === 0 ? <div className="live-unit-state">No switch assignments recorded.</div> : <div className="switch-firmware-list">
+      {assignments.map(assignment => {
+        const firmware = assignment.cli_firmware;
+        return <article key={assignment.assignment_id} aria-label={`Firmware for switch ${assignment.switch_serial}`}>
+          <header><strong>{assignment.switch_serial}</strong><span>{assignment.switch_model} · {assignment.removed_at_utc === null ? 'active' : 'removed'}</span></header>
+          {firmware === null ? <p className="switch-firmware-missing">{assignment.cli_firmware_status === 'invalid' ? 'A value is saved but could not be read as a valid fw reading.' : 'No CLI firmware recorded for this switch.'}</p> : <>
+            <dl>
+              <div><dt>Version</dt><dd><code>{firmware.version}</code></dd></div>
+              <div><dt>Firmware type</dt><dd>{firmware.firmware_type ?? '—'}</dd></div>
+              <div><dt>Build date</dt><dd>{firmware.build_date ?? '—'}</dd></div>
+              <div><dt>Built by</dt><dd>{firmware.built_by ?? '—'}</dd></div>
+              <div className="switch-firmware-hash"><dt>Build hash</dt><dd><code>{firmware.build_hash ?? '—'}</code></dd></div>
+              <div><dt>Collected</dt><dd><Time value={firmware.queried_at_utc} /></dd></div>
+            </dl>
+            <details><summary>Original fw response</summary><pre>{firmware.raw_text}</pre></details>
+          </>}
+        </article>;
+      })}
+    </div>}
+    {detail.assignments_incomplete && <p className="live-unit-warning" role="status">The 500-assignment cap was reached; older switches are not shown.</p>}
+  </Panel>;
 }
 
 interface TimelineEvent { at: string; title: string; text: string; color: string }
@@ -499,6 +534,7 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
     {detail && !invalidRun && <>
       <HeaderCard detail={detail} selectedRun={selectedRun} hardware={hardwareState} />
       <RunSelector detail={detail} selectedRun={selectedRun} onSelect={selectRun} />
+      <SwitchFirmware detail={detail} />
       <Timeline detail={detail} hardware={hardwareState} />
       <Panel title="Insertion loss by logical channel" detail="Current attempt per channel, colored by the API classification.">
         {channelsState.kind === 'ready' && selectedRun ? <LossChart key={selectedRun.run_id} run={selectedRun} channels={channelsState.data} /> : <StateMessage state={channelsState} empty="Select a run to see measurements." />}

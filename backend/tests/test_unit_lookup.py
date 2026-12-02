@@ -17,6 +17,7 @@ from app.reporting.unit_lookup import (
     ANALYSES_SQL,
     ASSIGNMENT_SQL,
     CHANNEL_MAP_SQL,
+    CLI_FIRMWARE_CHARACTER_CAP,
     EXTRA_PORTS_SQL,
     HARDWARE_LIST_CAP,
     REPLACEMENTS_SQL,
@@ -41,7 +42,7 @@ from app.reporting.unit_lookup import (
     search_units,
     unit_search_filter_parameters,
 )
-from app.schemas import ChannelAttempt
+from app.schemas import ChannelAttempt, UnitDetailConnectedResponse
 
 
 def limit_json(**changes):
@@ -108,6 +109,42 @@ def unit_run_row(run_id=1, *, snapshot=None):
         1,
         0,
     )
+
+
+def serialized_assignment(cli_firmware_json):
+    cursor = ScriptedCursor(
+        {
+            UNIT_SQL: [
+                (
+                    1,
+                    "DEMO-UNIT-0001",
+                    "DEMO-PART",
+                    "DEMO-MODEL",
+                    48,
+                    datetime(2026, 1, 1),
+                    datetime(2026, 1, 2),
+                )
+            ],
+            UNIT_ASSIGNMENTS_SQL: [
+                (
+                    2,
+                    "DEMO-SWITCH-0001",
+                    "OSX-150",
+                    "DEMO-SCPI-FW",
+                    cli_firmware_json,
+                    datetime(2026, 1, 1),
+                    "DEMO-OPERATOR-A",
+                    None,
+                    None,
+                    None,
+                )
+            ],
+            UNIT_RUNS_SQL: [],
+        }
+    )
+    detail = get_unit_detail(cursor, 1)
+    response = UnitDetailConnectedResponse(tls="verified", **detail)
+    return json.loads(response.model_dump_json())["assignments"][0]
 
 
 def test_search_escapes_like_metacharacters_and_caps_at_twenty():
@@ -320,6 +357,117 @@ def test_unit_unknown_and_run_cap_with_strict_limit_parsing():
         "warning_above_db": Decimal("2.2500"),
         "fail_above_db": Decimal("2.5000"),
     }
+
+
+def test_null_cli_firmware_is_not_recorded():
+    assignment = serialized_assignment(None)
+    assert assignment["cli_firmware_status"] == "not_recorded"
+    assert assignment["cli_firmware"] is None
+
+
+def test_full_cli_firmware_is_available_and_serializes_utc_with_z():
+    assignment = serialized_assignment(
+        json.dumps(
+            {
+                "version": "00.00.00",
+                "build_date": "2026-12-01",
+                "built_by": "DEMO-BUILDER",
+                "build_hash": "DEMO-HASH",
+                "firmware_type": "DEMO-TYPE",
+                "queried_at_utc": "2026-12-02T01:02:03+00:00",
+                "source_command": "fw",
+                "raw_text": "DEMO firmware response",
+            }
+        )
+    )
+    assert assignment["cli_firmware_status"] == "available"
+    assert assignment["cli_firmware"] == {
+        "version": "00.00.00",
+        "build_date": "2026-12-01",
+        "built_by": "DEMO-BUILDER",
+        "build_hash": "DEMO-HASH",
+        "firmware_type": "DEMO-TYPE",
+        "queried_at_utc": "2026-12-02T01:02:03Z",
+        "source_command": "fw",
+        "raw_text": "DEMO firmware response",
+    }
+
+
+def test_cli_firmware_missing_optional_keys_become_null_and_unknown_keys_are_ignored():
+    assignment = serialized_assignment(
+        json.dumps(
+            {
+                "version": "DEMO-1",
+                "queried_at_utc": "2026-12-02T01:02:03-08:00",
+                "source_command": "fw",
+                "raw_text": "DEMO response",
+                "future_field": {"DEMO": True},
+            }
+        )
+    )
+    assert assignment["cli_firmware_status"] == "available"
+    assert assignment["cli_firmware"]["build_date"] is None
+    assert assignment["cli_firmware"]["built_by"] is None
+    assert assignment["cli_firmware"]["build_hash"] is None
+    assert assignment["cli_firmware"]["firmware_type"] is None
+    assert "future_field" not in assignment["cli_firmware"]
+    assert assignment["cli_firmware"]["queried_at_utc"] == "2026-12-02T09:02:03Z"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "not JSON",
+        json.dumps(["DEMO"]),
+        json.dumps(
+            {
+                "version": "",
+                "queried_at_utc": "2026-12-02T01:02:03Z",
+                "source_command": "fw",
+                "raw_text": "DEMO response",
+            }
+        ),
+        json.dumps(
+            {
+                "version": "DEMO-1",
+                "queried_at_utc": "2026-12-02T01:02:03Z",
+                "source_command": "version",
+                "raw_text": "DEMO response",
+            }
+        ),
+        json.dumps(
+            {
+                "version": "DEMO-1",
+                "build_date": "2026-02-30",
+                "queried_at_utc": "2026-12-02T01:02:03Z",
+                "source_command": "fw",
+                "raw_text": "DEMO response",
+            }
+        ),
+        json.dumps(
+            {
+                "version": "DEMO-1",
+                "queried_at_utc": "2026-12-02T01:02:03",
+                "source_command": "fw",
+                "raw_text": "DEMO response",
+            }
+        ),
+        "x" * (CLI_FIRMWARE_CHARACTER_CAP + 1),
+    ],
+    ids=[
+        "not-json",
+        "array",
+        "empty-version",
+        "wrong-command",
+        "bad-build-date",
+        "timestamp-without-offset",
+        "over-character-cap",
+    ],
+)
+def test_invalid_cli_firmware_is_never_returned(raw):
+    assignment = serialized_assignment(raw)
+    assert assignment["cli_firmware_status"] == "invalid"
+    assert assignment["cli_firmware"] is None
 
 
 @pytest.mark.parametrize(
@@ -575,6 +723,8 @@ def test_every_lookup_statement_is_fixed_read_only_and_explicitly_projected():
             re.I,
         )
         assert not re.search(r"SELECT\s+\*|\bINTO\b", unquoted, re.I)
+    assert "SELECT TOP (501)" in UNIT_ASSIGNMENTS_SQL
+    assert "LEFT(s.cli_firmware_json, 20001)" in UNIT_ASSIGNMENTS_SQL
 
 
 class FakeLookupRepository:

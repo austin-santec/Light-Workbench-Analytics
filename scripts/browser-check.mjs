@@ -820,7 +820,7 @@ page.on('response', response => {
 });
 page.on('requestfailed', request => {
   const pathname = new URL(request.url()).pathname;
-  const expectedUnmountCancellation = ['/api/v1/reporting/run-activity', '/api/v1/reporting/test-time-by-configuration', '/api/v1/reporting/channel-activity', '/api/v1/reporting/failure-rate', '/api/v1/reporting/replacement-activity', '/api/v1/reporting/unit-status', '/api/v1/reporting/unit-test-time', '/api/v1/reporting/recent-finished-units', '/api/v1/reporting/failure-wavelengths', '/api/v1/reporting/unit-outcomes-weekly', '/api/v1/reporting/recommendation-usage', '/api/v1/reporting/channel-failures', '/api/v1/reporting/failure-concentration', '/api/v1/reporting/failure-kpis', '/api/v1/reporting/station-summary', '/api/v1/reporting/filter-options', '/api/v1/units/search', '/api/v1/query/schema', '/api/v1/query/execute'].includes(pathname) && request.failure()?.errorText === 'net::ERR_ABORTED';
+  const expectedUnmountCancellation = (['/api/v1/reporting/run-activity', '/api/v1/reporting/test-time-by-configuration', '/api/v1/reporting/channel-activity', '/api/v1/reporting/failure-rate', '/api/v1/reporting/replacement-activity', '/api/v1/reporting/unit-status', '/api/v1/reporting/unit-test-time', '/api/v1/reporting/recent-finished-units', '/api/v1/reporting/failure-wavelengths', '/api/v1/reporting/unit-outcomes-weekly', '/api/v1/reporting/recommendation-usage', '/api/v1/reporting/channel-failures', '/api/v1/reporting/failure-concentration', '/api/v1/reporting/failure-kpis', '/api/v1/reporting/station-summary', '/api/v1/reporting/filter-options', '/api/v1/units/search', '/api/v1/query/schema', '/api/v1/query/execute'].includes(pathname) || /^\/api\/v1\/units\/[0-9]+$/.test(pathname)) && request.failure()?.errorText === 'net::ERR_ABORTED';
   if (!expectedUnmountCancellation) errors.push(`Request failed: ${request.url()} ${request.failure()?.errorText}`);
 });
 const check = label => { checks.push(label); console.log(`PASS ${label}`); };
@@ -1807,6 +1807,58 @@ try {
     unitSearchMode = 'not_connected';
     runActivityMode = previousRunActivityMode;
     check('Live unit search filters browse without a serial, combine with a serial, reject mismatched echoes, and clear back to a serial-only search');
+  }
+
+  {
+    // Synthetic unit detail with three switches: an available fw reading, none recorded, and an unreadable saved value.
+    const previousRunActivityMode = runActivityMode;
+    runActivityMode = 'connected';
+    unitSearchMode = 'connected';
+    let firmwareDetailMode = 'valid';
+    const assignment = (id, serial, removed, status, firmware) => ({
+      assignment_id: id, switch_serial: serial, switch_model: 'OSX-150', firmware_version: 'DEMO-SCPI-1',
+      cli_firmware_status: status, cli_firmware: firmware,
+      installed_at_utc: '2026-10-01T16:00:00Z', installed_by: 'DEMO-OPERATOR-A',
+      removed_at_utc: removed ? '2026-10-20T16:00:00Z' : null, removed_by: removed ? 'DEMO-OPERATOR-A' : null, removal_reason: removed ? 'DEMO reason' : null,
+    });
+    const demoFirmware = {
+      version: '00.00.00', build_date: '2026-10-14', built_by: 'DEMO-BUILDER', build_hash: 'DEMO0123456789abcdef', firmware_type: 'mems_rsc_base',
+      queried_at_utc: '2026-11-20T18:05:00Z', source_command: 'fw', raw_text: 'Version: 00.00.00\nBuilt on: 2026/10/14\nBuilt by: DEMO-BUILDER\nHash: DEMO0123456789abcdef\nFW type: mems_rsc_base',
+    };
+    await page.route('**/api/v1/units/9001', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      data_source: 'test_database', tls: 'verified',
+      unit: { unit_id: 9001, main_board_serial: 'DEMO-LIVE-001', part_number: 'DEMO-PN', unit_model: 'DEMO-MODEL-A', front_panel_channel_count: 24, created_at_utc: '2026-10-01T15:00:00Z', updated_at_utc: '2026-11-20T18:00:00Z' },
+      assignments: firmwareDetailMode === 'valid' ? [
+        assignment(3, 'DEMO-SW-OLD-1', true, 'not_recorded', null),
+        assignment(2, 'DEMO-SW-OLD-2', true, 'invalid', null),
+        assignment(1, 'DEMO-SW-LIVE', false, 'available', demoFirmware),
+      ] : [assignment(1, 'DEMO-SW-LIVE', false, 'not_recorded', demoFirmware)],
+      assignments_incomplete: false, runs: [], has_more: false,
+    }) }));
+    await visit('/unit?unit=9001');
+    const firmwarePanel = page.getByRole('region', { name: 'Switch firmware' }).or(page.locator('.switch-firmware'));
+    await firmwarePanel.first().waitFor();
+    const articles = page.locator('.switch-firmware-list article');
+    assert.deepEqual(await articles.locator('header strong').allTextContents(), ['DEMO-SW-LIVE', 'DEMO-SW-OLD-1', 'DEMO-SW-OLD-2']);
+    const live = page.getByRole('article', { name: 'Firmware for switch DEMO-SW-LIVE' });
+    await assertText(live, '00.00.00');
+    await assertText(live, 'mems_rsc_base');
+    await assertText(live, 'DEMO0123456789abcdef');
+    assert.equal(await live.locator('time').getAttribute('datetime'), '2026-11-20T18:05:00Z');
+    assert.equal(await live.locator('pre').isVisible(), false);
+    await live.getByText('Original fw response').click();
+    await assertText(live.locator('pre'), 'FW type: mems_rsc_base');
+    await assertText(page.getByRole('article', { name: 'Firmware for switch DEMO-SW-OLD-1' }), 'No CLI firmware recorded for this switch.');
+    await assertText(page.getByRole('article', { name: 'Firmware for switch DEMO-SW-OLD-2' }), 'could not be read');
+    await assertText(page.locator('.live-unit-summary'), '00.00.00 · mems_rsc_base · built 2026-10-14');
+    firmwareDetailMode = 'mismatched';
+    await page.reload();
+    await page.locator('.live-unit-state').first().waitFor();
+    assert.equal(await page.locator('.switch-firmware-list').count(), 0);
+    await page.unroute('**/api/v1/units/9001');
+    unitSearchMode = 'not_connected';
+    runActivityMode = previousRunActivityMode;
+    check('Live unit detail shows each switch CLI firmware (available, not recorded, unreadable), the raw fw text on demand, and rejects a status/value mismatch');
   }
 
   await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Failures & replacements' }).click();

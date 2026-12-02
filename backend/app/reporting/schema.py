@@ -1,6 +1,6 @@
 """Reviewed source metadata, not migrations to execute. See REPORTING_DATABASE.md."""
 
-SOURCE_COMMIT = "5d4972830e74cc1b1e718fb577916d132e58faf7"
+SOURCE_COMMIT = "2da060047f7baff8fecedabf30d94e27124484bd"
 MIGRATIONS = (
     (1, "initial_schema", "b416e81f6fb7fa2bdce7d0cb66f76bf96ff8ef9128682055d42836cc95ec09f5"),
     (
@@ -28,6 +28,11 @@ MIGRATIONS = (
         7,
         "run_test_sessions",
         "43f6ec51f25bfd1bfae3da6255d896708add338cb021d96a8dab653f01f14125",
+    ),
+    (
+        8,
+        "switch_cli_firmware",
+        "0ea4ab528d07eb99ecea99de92a538dff83c2bfb4c7a8562e3d37e784aa01640",
     ),
 )
 
@@ -84,6 +89,7 @@ COLUMNS = {
         "switch_serial": ("nvarchar", 200, 0, False),
         "switch_model": ("nvarchar", 60, 0, False),
         "firmware_version": ("nvarchar", 100, 0, True),
+        "cli_firmware_json": ("nvarchar", -1, 0, True),
     },
     "vw_RunTimingSummary": {
         "run_id": ("bigint", 8, 0, False),

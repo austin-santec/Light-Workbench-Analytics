@@ -379,7 +379,7 @@ def test_schema_incompatibilities_stop_before_run_query(database, change):
     elif change == "old":
         database.migrations.pop()
     elif change == "new":
-        database.migrations.append((8, "DEMO_new", "0" * 64))
+        database.migrations.append((9, "DEMO_new", "0" * 64))
     elif change == "gap":
         database.migrations.pop(3)
     elif change in {"checksum", "name"}:
@@ -397,6 +397,17 @@ def test_schema_incompatibilities_stop_before_run_query(database, change):
     with pytest.raises(ReportingError, match="schema_incompatible"):
         repository(database).list_runs(query())
     assert not any(sql.startswith(RUN_SQL) for sql, _ in database.calls)
+
+
+def test_migration_8_and_cli_firmware_schema_contract_are_exact():
+    assert MIGRATIONS[-1] == (
+        8,
+        "switch_cli_firmware",
+        "0ea4ab528d07eb99ecea99de92a538dff83c2bfb4c7a8562e3d37e784aa01640",
+    )
+    assert len(MIGRATIONS) == 8
+    assert "TOP (9)" in MIGRATION_SQL
+    assert COLUMNS["SWITCHES"]["cli_firmware_json"] == ("nvarchar", -1, 0, True)
 
 
 @pytest.mark.parametrize(

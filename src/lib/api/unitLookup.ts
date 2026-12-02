@@ -59,11 +59,27 @@ export interface UnitDetail {
   updated_at_utc: string;
 }
 
+/** Latest successful `fw` reading saved on the switch (SWITCHES.cli_firmware_json), parsed and validated by the API. */
+export interface SwitchCliFirmware {
+  version: string;
+  build_date: string | null;
+  built_by: string | null;
+  build_hash: string | null;
+  firmware_type: string | null;
+  queried_at_utc: string;
+  source_command: 'fw';
+  raw_text: string;
+}
+
+export type CliFirmwareStatus = 'available' | 'not_recorded' | 'invalid';
+
 export interface UnitAssignment {
   assignment_id: number;
   switch_serial: string;
   switch_model: string;
   firmware_version: string | null;
+  cli_firmware_status: CliFirmwareStatus;
+  cli_firmware: SwitchCliFirmware | null;
   installed_at_utc: string;
   installed_by: string;
   removed_at_utc: string | null;
@@ -315,9 +331,27 @@ function isUnitDetail(value: unknown): value is UnitDetail {
     && isNullablePositiveInteger(value.front_panel_channel_count) && isUtcTimestamp(value.created_at_utc) && isUtcTimestamp(value.updated_at_utc);
 }
 
+function isIsoDate(value: unknown): value is string {
+  if (!isString(value) || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function isSwitchCliFirmware(value: unknown): value is SwitchCliFirmware {
+  return isRecord(value) && hasExactKeys(value, ['version', 'build_date', 'built_by', 'build_hash', 'firmware_type', 'queried_at_utc', 'source_command', 'raw_text'])
+    && isString(value.version) && value.version.trim() !== '' && (value.build_date === null || isIsoDate(value.build_date))
+    && isNullableString(value.built_by) && isNullableString(value.build_hash) && isNullableString(value.firmware_type)
+    && isUtcTimestamp(value.queried_at_utc) && value.source_command === 'fw' && isString(value.raw_text) && value.raw_text.trim() !== '';
+}
+
+function isCliFirmwarePair(status: unknown, firmware: unknown): boolean {
+  return status === 'available' ? isSwitchCliFirmware(firmware) : (status === 'not_recorded' || status === 'invalid') && firmware === null;
+}
+
 function isUnitAssignment(value: unknown): value is UnitAssignment {
-  return isRecord(value) && hasExactKeys(value, ['assignment_id', 'switch_serial', 'switch_model', 'firmware_version', 'installed_at_utc', 'installed_by', 'removed_at_utc', 'removed_by', 'removal_reason'])
+  return isRecord(value) && hasExactKeys(value, ['assignment_id', 'switch_serial', 'switch_model', 'firmware_version', 'cli_firmware_status', 'cli_firmware', 'installed_at_utc', 'installed_by', 'removed_at_utc', 'removed_by', 'removal_reason'])
     && isPositiveInteger(value.assignment_id) && isString(value.switch_serial) && isString(value.switch_model) && isNullableString(value.firmware_version)
+    && isCliFirmwarePair(value.cli_firmware_status, value.cli_firmware)
     && isUtcTimestamp(value.installed_at_utc) && isString(value.installed_by) && isNullableUtcTimestamp(value.removed_at_utc)
     && isNullableString(value.removed_by) && isNullableString(value.removal_reason);
 }

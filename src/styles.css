@@ -155,6 +155,18 @@ button:disabled,select:disabled,input:disabled { cursor:default; }
 .live-unit-analysis-note span { font-weight:400; }
 .live-unit-summary { margin:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr)); gap:12px 18px; padding-top:14px; border-top:1px solid var(--line2); }
 .live-unit-summary dt { color:var(--muted); font-size:12px; }
+.switch-firmware-list { display:grid; gap:12px; }
+.switch-firmware-list article { display:flex; flex-direction:column; gap:10px; padding:12px; border:1px solid var(--line2); border-radius:10px; }
+.switch-firmware-list header { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; }
+.switch-firmware-list header strong { font-family:'Geist Mono',monospace; font-size:13px; overflow-wrap:anywhere; }
+.switch-firmware-list header span, .switch-firmware-missing { color:var(--muted); font-size:12.5px; margin:0; }
+.switch-firmware-list dl { margin:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr)); gap:10px 18px; }
+.switch-firmware-list dt { color:var(--muted); font-size:12px; }
+.switch-firmware-list dd { margin:2px 0 0; font-size:13px; overflow-wrap:anywhere; }
+.switch-firmware-list code { font-family:'Geist Mono',monospace; font-size:12.5px; }
+.switch-firmware-hash { grid-column:1 / -1; }
+.switch-firmware-list summary { cursor:pointer; font-size:12.5px; color:var(--ink2); min-height:28px; display:flex; align-items:center; }
+.switch-firmware-list pre { margin:6px 0 0; padding:10px; max-height:240px; overflow:auto; border-radius:8px; background:var(--panel2); font-family:'Geist Mono',monospace; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .live-unit-summary dd { margin:2px 0 0; color:var(--ink); font-size:13px; font-weight:500; overflow-wrap:anywhere; }
 .live-unit-run-list { display:flex; flex-direction:column; gap:5px; }
 .live-unit-run-list button { min-height:58px; display:grid; grid-template-columns:minmax(145px,1fr) minmax(110px,.7fr) minmax(140px,.9fr) minmax(190px,1.3fr); align-items:center; gap:10px; padding:8px 10px; border:1px solid transparent; border-radius:9px; background:var(--panel2); color:var(--ink); text-align:left; }

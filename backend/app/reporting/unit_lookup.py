@@ -2,7 +2,7 @@
 
 import json
 import math
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from app.reporting.adapter import ReportingError
@@ -18,6 +18,7 @@ RUN_CHANNEL_ROW_CAP = 5000
 HARDWARE_LIST_CAP = 500
 HARDWARE_ANALYSIS_CAP = 200
 HARDWARE_RECOMMENDATION_CAP = 2000
+CLI_FIRMWARE_CHARACTER_CAP = 20000
 STRICT_CLASSIFICATION_RULE = "strict >, run limit snapshot"
 
 SEARCH_UNITS_SQL = """
@@ -118,7 +119,8 @@ WHERE u.unit_id = ?
 
 UNIT_ASSIGNMENTS_SQL = """
 SELECT TOP (501) a.assignment_id, s.switch_serial, s.switch_model,
-    s.firmware_version, a.installed_at_utc, a.installed_by,
+    s.firmware_version, LEFT(s.cli_firmware_json, 20001),
+    a.installed_at_utc, a.installed_by,
     a.removed_at_utc, a.removed_by, a.removal_reason
 FROM dbo.UNIT_SWITCH_ASSIGNMENTS AS a
 JOIN dbo.SWITCHES AS s ON s.switch_id = a.switch_id
@@ -457,6 +459,61 @@ def parse_void_info(raw: object) -> dict | None:
         return None
 
 
+def parse_cli_firmware(raw: object) -> tuple[str, dict | None]:
+    if raw is None:
+        return "not_recorded", None
+    if not isinstance(raw, str) or len(raw) > CLI_FIRMWARE_CHARACTER_CAP:
+        return "invalid", None
+    try:
+        values = json.loads(raw)
+        if not isinstance(values, dict):
+            return "invalid", None
+
+        version = values["version"]
+        raw_text = values["raw_text"]
+        source_command = values["source_command"]
+        queried_at_raw = values["queried_at_utc"]
+        if not isinstance(version, str) or not version.strip():
+            return "invalid", None
+        if not isinstance(raw_text, str) or not raw_text.strip():
+            return "invalid", None
+        if source_command != "fw" or not isinstance(queried_at_raw, str):
+            return "invalid", None
+
+        queried_at = datetime.fromisoformat(queried_at_raw.replace("Z", "+00:00"))
+        if queried_at.tzinfo is None or queried_at.utcoffset() is None:
+            return "invalid", None
+
+        build_date = values.get("build_date")
+        if build_date is not None:
+            if (
+                not isinstance(build_date, str)
+                or date.fromisoformat(build_date).isoformat() != build_date
+            ):
+                return "invalid", None
+
+        optional_text = {}
+        for key in ("built_by", "build_hash", "firmware_type"):
+            value = values.get(key)
+            if value is not None and not isinstance(value, str):
+                return "invalid", None
+            optional_text[key] = value
+
+        return (
+            "available",
+            {
+                "version": version,
+                "build_date": build_date,
+                **optional_text,
+                "queried_at_utc": queried_at.astimezone(UTC),
+                "source_command": source_command,
+                "raw_text": raw_text,
+            },
+        )
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return "invalid", None
+
+
 def classify_losses(first, second, limits: dict | None) -> str:
     if limits is None:
         return "unknown"
@@ -615,19 +672,22 @@ def get_unit_detail(cursor, unit_id: int) -> dict | None:
     )
     assignments = []
     for row in assignment_rows[:UNIT_ASSIGNMENT_CAP]:
-        if len(row) != 9:
+        if len(row) != 10:
             raise ReportingError("schema_incompatible")
+        cli_firmware_status, cli_firmware = parse_cli_firmware(row[4])
         assignments.append(
             {
                 "assignment_id": _positive_int(row[0]),
                 "switch_serial": row[1],
                 "switch_model": row[2],
                 "firmware_version": row[3],
-                "installed_at_utc": _utc(row[4]),
-                "installed_by": row[5],
-                "removed_at_utc": _utc_or_none(row[6]),
-                "removed_by": row[7],
-                "removal_reason": row[8],
+                "cli_firmware_status": cli_firmware_status,
+                "cli_firmware": cli_firmware,
+                "installed_at_utc": _utc(row[5]),
+                "installed_by": row[6],
+                "removed_at_utc": _utc_or_none(row[7]),
+                "removed_by": row[8],
+                "removal_reason": row[9],
             }
         )
     run_rows = cursor.execute(UNIT_RUNS_SQL, (unit_id,)).fetchmany(UNIT_RUN_CAP + 1)
