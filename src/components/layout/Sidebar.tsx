@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ScreenId } from '../../types';
-import { liveUnitLink, NAV_ITEMS, unitLink } from '../../lib/routes';
+import { liveUnitLink, NAV_ITEMS } from '../../lib/routes';
 import {
   applySavedView,
   createSavedView,
@@ -71,11 +71,10 @@ function SavedViews({ scope }: { scope: ViewScope }) {
   </nav>;
 }
 
-export function DemoStatus() {
+export function DataSourceStatus() {
   return <div className="demo-status">
-    <div className="demo-status-title"><span className="offline-dot" aria-hidden="true" />Development data sources</div>
-    <div className="demo-status-detail">Demo fixtures always available<br />Live test-database panels:<br />connected, off, or backend not reachable</div>
-    <span className="sample-badge">Demo + live panels</span>
+    <div className="demo-status-title"><span className="offline-dot" aria-hidden="true" />Data source</div>
+    <div className="demo-status-detail">Read-only test database through the local backend. Panels show a message when it is not reachable.</div>
   </div>;
 }
 
@@ -108,10 +107,7 @@ export function Sidebar({ active }: { active?: ScreenId }) {
       <span className="navigation-heading">Recently viewed live units</span>
       {recentUnits.length === 0 && <span className="recent-units-empty">Open a unit to add it here.</span>}
       {recentUnits.map(item => <a key={item.unitId} href={liveUnitLink(item.unitId)} className="nav-a">{item.serial}<span style={{ background: 'var(--accent)' }} aria-hidden="true" /></a>)}
-    </nav> : <nav aria-label="Example units" className="example-units">
-      <span className="navigation-heading">Example units</span>
-      {['DEMO-18793', 'DEMO-18801', 'DEMO-18761'].map((serial, i) => <a key={serial} href={unitLink(serial)} className="nav-a">{serial}<span style={{ background: i === 1 ? 'var(--o2)' : 'var(--o3)' }} aria-hidden="true" /></a>)}
-    </nav>)}
-    <DemoStatus />
+    </nav> : null)}
+    <DataSourceStatus />
   </aside>;
 }

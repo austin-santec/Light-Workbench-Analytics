@@ -1,5 +1,5 @@
 import { NO_FILTERS, validReportFilters, type ReportFilters } from './api/reportFilters';
-import { PURPOSES } from '../mock/presentation';
+import { PURPOSES } from './presentation';
 import type { Purpose, TimeRange } from '../types';
 
 // Saved views for Overview and Failures: a named range + run purposes + shared filters, kept only in this browser, one list per page.

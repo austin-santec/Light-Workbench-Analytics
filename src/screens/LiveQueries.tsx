@@ -10,7 +10,7 @@ import { executeQuery, QueryConsoleError } from '../lib/api/queryConsole';
 import { loadFilterOptions } from '../lib/api/filterOptions';
 import { RUN_PURPOSES } from '../lib/api/runActivity';
 import type { QueryCell, QueryExecuteConnected, QuerySchemaConnected } from '../lib/api/queryConsole';
-import { RESULT_VIEWS } from '../mock/presentation';
+import { RESULT_VIEWS } from '../lib/presentation';
 
 const DRAFT_KEY = 'lwa-query-console-draft';
 const HISTORY_KEY = 'lwa-query-console-history';
@@ -249,7 +249,7 @@ export function LiveQueries({ schema }: { schema: QuerySchemaConnected }) {
     try {
       const response = await executeQuery(sql, controller.signal);
       if (response.data_source === 'not_connected') {
-        setError('Reporting is no longer connected. Reload to return to the demo.');
+        setError('Live reporting is no longer on in the backend. Restart it with the reporting settings, then reload.');
         saveHistory({ time: new Date().toISOString(), firstLine: firstLine(sql), sql, rowCount: null, status: 'error' });
       } else {
         setResult(response);

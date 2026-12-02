@@ -11,7 +11,7 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Open the Local URL printed by Vite, normally <http://127.0.0.1:5173/>. `npm.cmd` avoids Windows PowerShell's script execution-policy restriction; `npm` works in other shells. No environment file, backend, or database credentials are needed for the synthetic screens. With the backend off, connected panels report or retain their labeled demo state and the application continues to work.
+Open the Local URL printed by Vite, normally <http://127.0.0.1:5173/>. `npm.cmd` avoids Windows PowerShell's script execution-policy restriction; `npm` works in other shells. The app shows only live test-database data. With the backend off, reporting off, or a database error, each page says so (with the sanitized error code where there is one) and offers Retry; it never substitutes synthetic data. The browser checks run without a backend against a mocked API with synthetic fixtures.
 
 ```powershell
 npm.cmd run typecheck
@@ -109,24 +109,23 @@ React 19, strict TypeScript, Vite, Tailwind CSS 4, a locally owned shadcn/ui but
 src/
   App.tsx                Hash navigation, theme, route loading/error recovery
   screens/               Overview, Failures, Unit, Queries (adapted templates)
-  mock/                  Typed fixtures/contracts and pure sample calculations
   components/            Shared shell/sidebar, controls, activity table/chart
-  lib/                   Styling and class helpers
-  types.ts               Mock state and activity contracts
+  lib/                   API clients, live-status messages, presentation helpers
+  types.ts               Shared screen and filter types
   styles.css             Workbench palette and sample layout adjustments
 public/                  Original vector favicon and third-party licenses
 scripts/browser-check.mjs
 docs/                    Design audit, proposed plan, status, notices
 ```
 
-## Demo behavior and limits
+## Behavior and limits
 
 - Navigate among all four original screens. Theme preference persists locally; keyboard navigation focuses the shared page frame and skip link. Failed lazy imports offer reload recovery.
-- Overview range/purpose controls update synthetic counts, yields, outcomes and recent activity. Average time follows range/configuration only; configuration buttons select the histogram. The separate run diagnostics use the last 30 complete UTC days. When reporting is connected, the Channels tested and Channel failure rate tile/chart pairs use bounded Pacific-calendar APIs, label every included purpose, and otherwise retain their synthetic demo values.
-- Failures uses one lifted live range for replacement activity, current unit status and production R06 recommendation linkage. Recommendation loading/off/error states retain the original four demo tiles; a connected response shows linkage and predicted-improvement context with the missing-link caveat.
-- Recent activity supports trimmed, case-insensitive serial search, model/station filters, sorting, reset, and empty states. It is a small fixture list, not the full aggregate dataset.
-- Unit lookup contains one detailed fixture, `DEMO-18793` / `DEMO-SW-001`. Other serials show an empty state; wavelength controls work.
-- Query stays the original fixed synthetic design when reporting is unavailable. Connected mode shows the reviewed granted schema, editable read-only SQL, bounded table/chart results, TSV copy, CSV export, inline sanitized errors, and browser-local draft/history. Cancel aborts only the browser request.
+- Every page and panel shows live test-database data only. Until a page's first request succeeds it shows a single failure message with Retry; a panel whose own request fails shows its message in place. Panels with no live source were removed (2026-12-02).
+- Overview Period, Run purpose and filters drive every live panel; the run activity card keeps its own window. Failures uses one lifted range for replacement activity, current unit status and recommendation linkage.
+- Recently finished units supports serial search, model/station filters, sorting and empty states over the live response.
+- Unit lookup searches the test database by main-board or switch serial and filters, and shows one unit's full detail.
+- Query console shows the reviewed granted schema, editable read-only SQL, bounded table/chart results, TSV copy, CSV export, inline sanitized errors, and browser-local draft/history. Cancel aborts only the browser request.
 - Unsupported actions retain their design appearance as native disabled previews with visible explanation. Saved views/queries, sharing, parameters, Overview pinning, server-side query cancellation, and production metric semantics are deferred.
 
 Reporting architecture: **React → FastAPI → read-only SQL Server**. The browser must never access SQL Server. The separate Light Workbench repository and its database/hardware workflows are untouched.

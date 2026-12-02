@@ -1,8 +1,9 @@
 import { onApplySavedView, publishPageView } from '../lib/savedViews';
-import { ConfigurationTable } from './ConfigurationTable';
-import { TIME_RANGES, PRODUCTION_ONLY, PURPOSES, formatDuration, sparkline, togglePurpose } from '../mock/presentation';
-import { PreviewButton, PreviewSelect } from '../components/PreviewControl';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TIME_RANGES, PRODUCTION_ONLY, PURPOSES, formatDuration, sparkline, togglePurpose } from '../lib/presentation';
+import { PreviewButton } from '../components/PreviewControl';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LiveUnavailable, PanelStatus } from '../components/LiveStatus';
+import { liveIssueFromError, liveIssueMessage, NOT_CONNECTED, type LiveIssue, type LiveLoad } from '../lib/liveStatus';
 
 // Measures an element's content width; the element is attached through the returned callback ref.
 function useMeasuredWidth(fallback: number): [(element: HTMLElement | null) => void, number] {
@@ -20,7 +21,7 @@ function useMeasuredWidth(fallback: number): [(element: HTMLElement | null) => v
 }
 import { RecentActivity } from '../components/RecentActivity';
 import { css } from '../lib/css';
-import { getOverviewValues } from '../mock/overview';
+import { overviewScope } from '../lib/overviewScope';
 import type { OverviewState, Purpose, TimeRange } from '../types';
 import { LiveRunActivityCard } from '../components/LiveRunActivityCard';
 import { loadChannelActivity, type ChannelActivityConnectedResponse, type ChannelActivityPeriodKey } from '../lib/api/channelActivity';
@@ -37,38 +38,45 @@ import { firstPassYield, loadFailureKpis, type FailureKpisConnectedResponse } fr
 import { loadFailureWavelengths, wavelengthBars, wavelengthShare, type FailureWavelengthsConnectedResponse } from '../lib/api/failureWavelengths';
 
 type ChannelActivityState =
-  | { kind: 'loading' | 'demo' | 'error' }
+  | { kind: 'loading' }
+  | { kind: 'failed'; issue: LiveIssue }
   | { kind: 'connected'; data: ChannelActivityConnectedResponse };
 
 type FailureRateState =
-  | { kind: 'loading' | 'demo' | 'error' }
+  | { kind: 'loading' }
+  | { kind: 'failed'; issue: LiveIssue }
   | { kind: 'connected'; data: FailureRateConnectedResponse };
 
 type UnitStatusState =
-  | { kind: 'loading' | 'demo' | 'error' }
+  | { kind: 'loading' }
+  | { kind: 'failed'; issue: LiveIssue }
   | { kind: 'connected'; data: UnitStatusConnectedResponse };
 
 type UnitTestTimeState =
-  | { kind: 'loading' | 'demo' | 'error' }
+  | { kind: 'loading' }
+  | { kind: 'failed'; issue: LiveIssue }
   | { kind: 'connected'; data: UnitTestTimeConnectedResponse };
 
 type StationSummaryState =
-  | { kind: 'loading' | 'demo' | 'error' }
+  | { kind: 'loading' }
+  | { kind: 'failed'; issue: LiveIssue }
   | { kind: 'connected'; data: StationSummaryConnectedResponse };
 
 type ChannelFailuresState =
-  | { kind: 'loading' | 'demo' | 'error' }
+  | { kind: 'loading' }
+  | { kind: 'failed'; issue: LiveIssue }
   | { kind: 'connected'; data: ChannelFailuresConnectedResponse };
 type FailureWavelengthsState =
-  | { kind: 'loading' | 'demo' | 'error' }
+  | { kind: 'loading' }
+  | { kind: 'failed'; issue: LiveIssue }
   | { kind: 'connected'; data: FailureWavelengthsConnectedResponse };
 
 type RecentFinishedUnitsState =
-  | { kind: 'loading' | 'demo' | 'error' }
+  | { kind: 'loading' }
+  | { kind: 'failed'; issue: LiveIssue }
   | { kind: 'connected'; data: RecentFinishedUnitsConnectedResponse };
 
 // Live heatmap steps use theme tokens; each text/background pair measured >= 4.5:1 in both themes.
-// The demo keeps its fixed ramp.
 const LIVE_HEAT_RAMP: { bg: string; fg: string }[] = [
   { bg: 'color-mix(in srgb,var(--accent) 6%,var(--panel))', fg: 'var(--ink2)' },
   { bg: 'color-mix(in srgb,var(--accent) 22%,var(--panel))', fg: 'var(--ink)' },
@@ -111,10 +119,25 @@ function PurposeMenu({ options, live, onToggle }: { options: PurposeMenuOption[]
       {options.map(option => <button key={option.value} type="button" aria-pressed={option.pressed} onClick={() => onToggle(option.value)} style={css("display:flex;align-items:center;gap:9px;width:100%;min-height:38px;padding:0 10px;border-radius:7px;border:1px solid transparent;background:" + (option.pressed ? 'color-mix(in srgb,var(--accent) 8%,var(--panel))' : 'transparent') + ";color:var(--ink);font-size:13.5px;font-weight:" + (option.pressed ? '600' : '500') + ";cursor:pointer;text-align:left")}>
         <span style={css("width:14px;height:14px;flex:none;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;border:1.5px solid " + option.boxBorder + ";background:" + option.boxBg)}><svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true" style={css("fill:none;stroke:#fff;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;opacity:" + String(option.checkOp))}><path d="M3 8.5l3.2 3L13 4.5"></path></svg></span>
         <span style={css("flex:1")}>{option.label}</span>
-        <span aria-label={`${option.count} runs from ${live ? 'the live test-database 30-day window' : 'synthetic demo data'}`} title={live ? 'Live run count for the test-database 30-day window' : 'Synthetic demo run count'} style={css("font-size:11.5px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums")}>{option.count}</span>
+        <span aria-label={live ? `${option.count} runs in the live test-database 30-day window` : 'Run count loading'} title={live ? 'Live run count for the test-database 30-day window' : undefined} style={css("font-size:11.5px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums")}>{option.count}</span>
       </button>)}
       <span style={css("padding:4px 10px 2px;font-size:11.5px;color:var(--muted)")}>At least one purpose stays selected.</span>
     </div>}
+  </div>;
+}
+
+function KpiTile({ label, title, caption, ready, status, value, valueColor = 'var(--ink)', sub, children }: {
+  label: string; title?: string; caption?: string; ready: boolean; status: string; value: string; valueColor?: string; sub: string; children?: React.ReactNode;
+}) {
+  return <div style={css("background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 16px 12px;display:flex;flex-direction:column;gap:6px;min-width:0")}>
+    <span style={css("display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px;font-size:12.5px;color:var(--muted);font-weight:500")}>
+      <span title={title}>{label}</span>
+      {ready && <span style={css("white-space:nowrap;font-size:10px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;padding:3px 7px;border-radius:999px;background:color-mix(in srgb,var(--accent) 10%,var(--panel));color:var(--accent-ink)")}>Live · test database</span>}
+    </span>
+    {ready && caption && <span style={css("font-size:10.5px;color:var(--muted)")}>{caption}</span>}
+    <span style={css("font-size:30px;line-height:1.05;font-weight:650;letter-spacing:-0.025em;font-variant-numeric:tabular-nums;color:" + (ready ? valueColor : 'var(--muted)'))}>{ready ? value : '—'}</span>
+    <span role={ready ? undefined : 'status'} style={css("font-size:12px;color:var(--muted);min-height:17px")}>{ready ? sub : status}</span>
+    {ready && children}
   </div>;
 }
 
@@ -270,7 +293,7 @@ function pacificHeader(extractedAtUtc: string) {
 }
 
 export default function Overview() {
- const [state, setState] = useState<OverviewState>({ range: 'month', cfg: 0, purp: { production: true, engineering: false, training: false, calibration: false } });
+ const [state, setState] = useState<OverviewState>({ range: 'month', purp: { production: true, engineering: false, training: false, calibration: false } });
  const [livePurposeCounts, setLivePurposeCounts] = useState<Record<Purpose, number> | null>(null);
  const [channelActivity, setChannelActivity] = useState<ChannelActivityState>({ kind: 'loading' });
  const [channelRefresh, setChannelRefresh] = useState(0);
@@ -284,19 +307,23 @@ export default function Overview() {
  const [kpiUnitTestTime, setKpiUnitTestTime] = useState<UnitTestTimeState>({ kind: 'loading' });
  const [channelFailures, setChannelFailures] = useState<ChannelFailuresState>({ kind: 'loading' });
  const [failureWavelengths, setFailureWavelengths] = useState<FailureWavelengthsState>({ kind: 'loading' });
- const [firstPassKpis, setFirstPassKpis] = useState<FailureKpisConnectedResponse | null>(null);
+ const [firstPassKpis, setFirstPassKpis] = useState<LiveLoad<FailureKpisConnectedResponse>>({ kind: 'loading' });
  const [channelFailuresRefresh, setChannelFailuresRefresh] = useState(0);
  const [stationSummary, setStationSummary] = useState<StationSummaryState>({ kind: 'loading' });
  const [stationRefresh, setStationRefresh] = useState(0);
  const [recentFinishedUnits, setRecentFinishedUnits] = useState<RecentFinishedUnitsState>({ kind: 'loading' });
  const updateLivePurposeCounts = useCallback((counts: Record<Purpose, number> | null) => setLivePurposeCounts(counts), []);
  const resetPurpose = () => setState(current => ({ ...current, purp: { ...PRODUCTION_ONLY } }));
- const values = getOverviewValues(state);
- const { accent, d, kpis, purposes, scope, cfgRows, sel, hist, meanX, meanLX, outSegs, outLegend, linePath, areaPath, lineGrid, dots, avgY, lastX, lastY, bars, barGrid, stations, cells, legendCells, runs } = values;
+ // Presentation only (accent, heading, purpose labels and the mixed-purpose banner); no synthetic numbers are rendered.
+ const { accent, purposes, scope } = overviewScope(state.purp);
  const selectedPurposes = useMemo(() => PURPOSES.filter(purpose => state.purp[purpose]), [state.purp]);
  const purposeKey = selectedPurposes.join(',');
  const [filters, setFilters] = useState<ReportFilters>(NO_FILTERS);
- const [filterOptions, setFilterOptions] = useState<FilterOptionsConnectedResponse | null>(null);
+ const [filterOptionsLoad, setFilterOptionsLoad] = useState<LiveLoad<FilterOptionsConnectedResponse>>({ kind: 'loading' });
+ const filterOptions = filterOptionsLoad.kind === 'connected' ? filterOptionsLoad.data : null;
+ // Retry re-runs every live request after the backend comes back.
+ const [retry, setRetry] = useState(0);
+ const retryAll = () => { setFilterOptionsLoad({ kind: 'loading' }); setRetry(value => value + 1); };
  const setFilter = <K extends keyof ReportFilters>(key: K, value: ReportFilters[K]) => setFilters(current => ({ ...current, [key]: value }));
  useEffect(() => {
    publishPageView('overview', { range: state.range, purposes: selectedPurposes, filters });
@@ -309,80 +336,80 @@ export default function Overview() {
  useEffect(() => {
    const controller = new AbortController();
    loadFilterOptions(selectedPurposes, controller.signal)
-     .then(result => setFilterOptions(result.data_source === 'test_database' ? result : null))
-     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setFilterOptions(null); });
+     .then(result => setFilterOptionsLoad(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
+     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setFilterOptionsLoad({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [purposeKey, selectedPurposes]);
+ }, [purposeKey, retry, selectedPurposes]);
  useEffect(() => {
    const controller = new AbortController();
    loadChannelActivity(selectedPurposes, filters, controller.signal)
-     .then(result => setChannelActivity(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'demo' }))
-     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setChannelActivity({ kind: 'error' }); });
+     .then(result => setChannelActivity(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
+     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setChannelActivity({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [channelRefresh, filters, purposeKey, state.range, selectedPurposes]);
+ }, [channelRefresh, filters, purposeKey, state.range, selectedPurposes, retry]);
  useEffect(() => {
    const controller = new AbortController();
    loadFailureRate(selectedPurposes, filters, controller.signal)
-     .then(result => setFailureRate(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'demo' }))
-     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setFailureRate({ kind: 'error' }); });
+     .then(result => setFailureRate(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
+     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setFailureRate({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [failureRefresh, filters, purposeKey, selectedPurposes]);
+ }, [failureRefresh, filters, purposeKey, selectedPurposes, retry]);
  useEffect(() => {
    const controller = new AbortController();
    loadUnitStatus(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
-     .then(result => setUnitStatus(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'demo' }))
-     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setUnitStatus({ kind: 'error' }); });
+     .then(result => setUnitStatus(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
+     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setUnitStatus({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, selectedPurposes, state.range, unitStatusRefresh]);
+ }, [filters, purposeKey, retry, selectedPurposes, state.range, unitStatusRefresh]);
  useEffect(() => {
    const controller = new AbortController();
    loadUnitTestTime(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
-     .then(result => setUnitTestTime(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'demo' }))
-     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setUnitTestTime({ kind: 'error' }); });
+     .then(result => setUnitTestTime(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
+     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setUnitTestTime({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, selectedPurposes, state.range, unitTestTimeRefresh]);
+ }, [filters, purposeKey, selectedPurposes, state.range, unitTestTimeRefresh, retry]);
  useEffect(() => {
    const controller = new AbortController();
    loadUnitTestTime(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
-     .then(result => setKpiUnitTestTime(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'demo' }))
-     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setKpiUnitTestTime({ kind: 'error' }); });
+     .then(result => setKpiUnitTestTime(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
+     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setKpiUnitTestTime({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, selectedPurposes, state.range]);
+ }, [filters, purposeKey, retry, selectedPurposes, state.range]);
  useEffect(() => {
    const controller = new AbortController();
    loadRecentFinishedUnits(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
-     .then(result => setRecentFinishedUnits(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'demo' }))
-     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setRecentFinishedUnits({ kind: 'error' }); });
+     .then(result => setRecentFinishedUnits(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
+     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setRecentFinishedUnits({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, selectedPurposes, state.range]);
+ }, [filters, purposeKey, retry, selectedPurposes, state.range]);
  useEffect(() => {
    const controller = new AbortController();
    loadChannelFailures(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
-     .then(result => setChannelFailures(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'demo' }))
-     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setChannelFailures({ kind: 'error' }); });
+     .then(result => setChannelFailures(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
+     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setChannelFailures({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [channelFailuresRefresh, filters, purposeKey, selectedPurposes, state.range]);
+ }, [channelFailuresRefresh, filters, purposeKey, selectedPurposes, state.range, retry]);
  useEffect(() => {
    const controller = new AbortController();
    loadFailureKpis(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
-     .then(result => setFirstPassKpis(result.data_source === 'test_database' ? result : null))
-     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setFirstPassKpis(null); });
+     .then(result => setFirstPassKpis(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
+     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setFirstPassKpis({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, selectedPurposes, state.range]);
+ }, [filters, purposeKey, retry, selectedPurposes, state.range]);
  useEffect(() => {
    const controller = new AbortController();
    loadFailureWavelengths(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
-     .then(result => setFailureWavelengths(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'demo' }))
-     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setFailureWavelengths({ kind: 'error' }); });
+     .then(result => setFailureWavelengths(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
+     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setFailureWavelengths({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, selectedPurposes, state.range, unitStatusRefresh]);
+ }, [filters, purposeKey, retry, selectedPurposes, state.range, unitStatusRefresh]);
  useEffect(() => {
    const controller = new AbortController();
    loadStationSummary(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
-     .then(result => setStationSummary(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'demo' }))
-     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setStationSummary({ kind: 'error' }); });
+     .then(result => setStationSummary(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
+     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setStationSummary({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, selectedPurposes, state.range, stationRefresh]);
+ }, [filters, purposeKey, selectedPurposes, state.range, stationRefresh, retry]);
  const liveChannelData = channelActivity.kind === 'connected' ? channelActivity.data : null;
  const livePeriod = liveChannelData?.periods[PERIOD_FOR_RANGE[state.range]];
  const liveSpark = liveChannelData ? sparkline(liveChannelData.daily.map(day => day.channels_tested), 160, 34) : null;
@@ -396,10 +423,10 @@ export default function Overview() {
    && failureWavelengths.data.period.key === PERIOD_FOR_RANGE[state.range]
    && filterEchoMatches(failureWavelengths.data.filters, selectedPurposes, filters)
    ? failureWavelengths.data : null;
- const liveFirstPass = firstPassKpis
-   && firstPassKpis.period.key === PERIOD_FOR_RANGE[state.range]
-   && filterEchoMatches(firstPassKpis.filters, selectedPurposes, filters)
-   ? firstPassKpis : null;
+ const liveFirstPass = firstPassKpis.kind === 'connected'
+   && firstPassKpis.data.period.key === PERIOD_FOR_RANGE[state.range]
+   && filterEchoMatches(firstPassKpis.data.filters, selectedPurposes, filters)
+   ? firstPassKpis.data : null;
  const liveWavelengthBars = useMemo(() => liveWavelengths ? wavelengthBars(liveWavelengths) : [], [liveWavelengths]);
  const liveUnitTestTime = unitTestTime.kind === 'connected'
    && unitTestTime.data.period.key === PERIOD_FOR_RANGE[state.range]
@@ -452,15 +479,22 @@ export default function Overview() {
  const liveStationRows = useMemo(() => liveStations ? stationTableRows(liveStations) : null, [liveStations]);
  const includedPurposes = selectedPurposes.map(purpose => PURPOSE_LABELS[purpose]).join(' + ');
  const liveHeader = liveKpiUnitTestTime ? pacificHeader(liveKpiUnitTestTime.extracted_at_utc) : null;
+ const loadStatus = (load: { kind: string }): { kind: 'loading' } | { kind: 'failed'; issue: LiveIssue } => load.kind === 'failed' ? load as { kind: 'failed'; issue: LiveIssue } : { kind: 'loading' };
+ const tileStatus = (load: { kind: string }) => { const status = loadStatus(load); return status.kind === 'failed' ? liveIssueMessage(status.issue) : 'Loading live test data…'; };
+ const finishedTotal = liveKpiUnitTestTime ? liveKpiUnitTestTime.finished.passed + liveKpiUnitTestTime.finished.unrecoverable : 0;
+ const missingDuration = liveKpiUnitTestTime ? finishedTotal - liveKpiUnitTestTime.units.length : 0;
+ const liveYield = liveFirstPass ? firstPassYield(liveFirstPass.units) : null;
+ const lastPoint = liveSpark ? liveSpark.line.split(' ').at(-1)?.split(',') : null;
+ const pageIssue = filterOptionsLoad.kind === 'failed' ? filterOptionsLoad.issue : null;
  return (<>
 
     <header style={css("display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px")}>
       <div style={css("display:flex;flex-direction:column;gap:4px")}>
-        <span style={css("font-size:12.5px;color:var(--muted);font-weight:500")}>{liveHeader?.date ?? 'Thursday, November 5, 2026'}</span>
+        {liveHeader && <span style={css("font-size:12.5px;color:var(--muted);font-weight:500")}>{liveHeader.date}</span>}
         <h1 style={css("margin:0;font-size:28px;line-height:1.15;font-weight:650;letter-spacing:-0.02em")}>{scope.heading}</h1>
       </div>
       <div style={css("display:flex;flex-wrap:wrap;align-items:center;gap:8px")}>
-        <span style={css("display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);padding-right:6px")}><span style={css("width:7px;height:7px;border-radius:50%;background:#2FB36B")}></span>{liveHeader ? `Test database · read ${liveHeader.time} Pacific` : 'Demo snapshot · Nov 5, 2026'}</span>
+        <span style={css("display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);padding-right:6px")}><span style={css("width:7px;height:7px;border-radius:50%;background:" + (filterOptions ? '#2FB36B' : 'var(--muted)'))}></span>{liveHeader ? `Test database · read ${liveHeader.time} Pacific` : filterOptions ? 'Test database' : 'Not connected'}</span>
         <PreviewButton type="button" style={css("min-height:44px;padding:0 14px;border-radius:9px;border:1px solid var(--line);background:var(--panel);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:8px")}>
           <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style={css("fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round")}><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"></path></svg>
           Refresh
@@ -476,31 +510,27 @@ export default function Overview() {
       </div>
     </header>
 
-    <p id="overview-scope" className="preview-note">{liveKpiUnitTestTime ? 'Summary range/purpose: live tiles and panels follow the selected range and Run purpose unless they say otherwise. Model, Mode, Channels, Station and Operator apply to every live panel. The 31-day charts highlight the selected range, and the run activity card keeps its own window. Tiles marked Demo are synthetic.' : 'Summary range/purpose: counts, yields, outcomes and activity. Live channel activity and first-observation failure rate follow the selected range and Run purpose. Model, Mode, Channels, Station and Operator are disabled previews and are not applied to them. Other historical charts and sparklines stay fixed.'}</p>
+    {!filterOptions ? <LiveUnavailable issue={pageIssue} onRetry={retryAll} what="the overview" /> : <>
+    <p id="overview-scope" className="preview-note">Summary range/purpose: tiles and panels follow the selected range and Run purpose unless they say otherwise. Model, Mode, Channels, Station and Operator apply to every panel. The 31-day charts highlight the selected range, and the run activity card keeps its own window.</p>
     <section aria-label="Summary filters and global previews" aria-describedby="overview-scope" style={css("display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:14px")}>
       <label title="Period" style={css("display:flex;align-items:center")}>
         <select aria-label="Period filter" aria-describedby="overview-scope" value={state.range} onChange={event => setState(current => ({ ...current, range: event.target.value as TimeRange }))} style={css(FILTER_SELECT_STYLE)}>{TIME_RANGES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
       </label>
-      <PurposeMenu options={purposes.map(p => ({ ...p, count: livePurposeCounts ? livePurposeCounts[p.value].toLocaleString('en-US') : p.count }))} live={livePurposeCounts !== null} onToggle={purpose => setState(current => ({ ...current, purp: togglePurpose(current.purp, purpose) }))} />
+      <PurposeMenu options={purposes.map(p => ({ ...p, count: livePurposeCounts ? livePurposeCounts[p.value].toLocaleString('en-US') : '—' }))} live={livePurposeCounts !== null} onToggle={purpose => setState(current => ({ ...current, purp: togglePurpose(current.purp, purpose) }))} />
       <label title="Model" style={css("display:flex;align-items:center")}>
-        {filterOptions ? <select aria-label="Model filter" value={filters.switch_model ?? ''} onChange={event => setFilter('switch_model', event.target.value || null)} style={css(FILTER_SELECT_STYLE)}><option value="">All models</option>{filterOptions.switch_models.map(model => <option key={model} value={model}>{model}</option>)}</select>
-          : <PreviewSelect style={css(FILTER_SELECT_STYLE)}><option >All models</option><option >OSX-150</option><option >OSX-100</option></PreviewSelect>}
+        {<select aria-label="Model filter" value={filters.switch_model ?? ''} onChange={event => setFilter('switch_model', event.target.value || null)} style={css(FILTER_SELECT_STYLE)}><option value="">All models</option>{filterOptions.switch_models.map(model => <option key={model} value={model}>{model}</option>)}</select>}
       </label>
       <label title="Mode" style={css("display:flex;align-items:center")}>
-        {filterOptions ? <select aria-label="Mode filter" value={filters.wavelength_mode ?? ''} onChange={event => setFilter('wavelength_mode', event.target.value === 'SM' || event.target.value === 'MM' ? event.target.value : null)} style={css(FILTER_SELECT_STYLE)}><option value="">SM + MM</option>{filterOptions.wavelength_modes.map(mode => <option key={mode} value={mode}>{mode}</option>)}</select>
-          : <PreviewSelect style={css(FILTER_SELECT_STYLE)}><option >SM + MM</option><option >SM</option><option >MM</option></PreviewSelect>}
+        {<select aria-label="Mode filter" value={filters.wavelength_mode ?? ''} onChange={event => setFilter('wavelength_mode', event.target.value === 'SM' || event.target.value === 'MM' ? event.target.value : null)} style={css(FILTER_SELECT_STYLE)}><option value="">SM + MM</option>{filterOptions.wavelength_modes.map(mode => <option key={mode} value={mode}>{mode}</option>)}</select>}
       </label>
       <label title="Channels" style={css("display:flex;align-items:center")}>
-        {filterOptions ? <select aria-label="Channels filter" value={filters.channel_count ?? ''} onChange={event => setFilter('channel_count', event.target.value ? Number(event.target.value) : null)} style={css(FILTER_SELECT_STYLE)}><option value="">All channels</option>{filterOptions.channel_counts.map(count => <option key={count} value={count}>{count} channels</option>)}</select>
-          : <PreviewSelect style={css(FILTER_SELECT_STYLE)}><option >All channels</option><option >48 channels</option><option >36 channels</option><option >24 channels</option></PreviewSelect>}
+        {<select aria-label="Channels filter" value={filters.channel_count ?? ''} onChange={event => setFilter('channel_count', event.target.value ? Number(event.target.value) : null)} style={css(FILTER_SELECT_STYLE)}><option value="">All channels</option>{filterOptions.channel_counts.map(count => <option key={count} value={count}>{count} channels</option>)}</select>}
       </label>
       <label title="Station" style={css("display:flex;align-items:center")}>
-        {filterOptions ? <select aria-label="Station filter" value={filters.station ?? ''} onChange={event => setFilter('station', event.target.value ? Number(event.target.value) : null)} style={css(FILTER_SELECT_STYLE)}><option value="">All stations</option>{filterOptions.stations.map(station => <option key={station} value={station}>Station {station}</option>)}</select>
-          : <PreviewSelect style={css(FILTER_SELECT_STYLE)}><option >All stations</option><option >Station 1</option><option >Station 2</option><option >Station 3</option><option >Station 4</option></PreviewSelect>}
+        {<select aria-label="Station filter" value={filters.station ?? ''} onChange={event => setFilter('station', event.target.value ? Number(event.target.value) : null)} style={css(FILTER_SELECT_STYLE)}><option value="">All stations</option>{filterOptions.stations.map(station => <option key={station} value={station}>Station {station}</option>)}</select>}
       </label>
       <label title="Operator" style={css("display:flex;align-items:center")}>
-        {filterOptions ? <select aria-label="Operator filter" value={filters.operator ?? ''} onChange={event => setFilter('operator', event.target.value || null)} style={css("min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500")}><option value="">All operators</option>{filterOptions.operators.map(name => <option key={name} value={name}>Operator {name}</option>)}</select>
-          : <PreviewSelect style={css("min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500")}><option >All operators</option><option >Demo operator A</option><option >Demo operator B</option><option >Demo operator C</option></PreviewSelect>}
+        {<select aria-label="Operator filter" value={filters.operator ?? ''} onChange={event => setFilter('operator', event.target.value || null)} style={css("min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500")}><option value="">All operators</option>{filterOptions.operators.map(name => <option key={name} value={name}>Operator {name}</option>)}</select>}
       </label>
     </section>
 
@@ -516,111 +546,51 @@ export default function Overview() {
     </>}
 
     <section aria-label="Key metrics" style={css("display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px")}>
-      {kpis.map((demoKpi, index2) => {
-        const isLiveChannel = index2 === 0 && livePeriod && liveSpark;
-        const isLiveCompleted = index2 === 1 && liveKpiUnitTestTime;
-        const isLiveYield = index2 === 2 && liveFirstPass;
-        const liveYield = liveFirstPass ? firstPassYield(liveFirstPass.units) : null;
-        const isLiveFailure = index2 === 3 && liveFailurePeriod && liveFailureSpark;
-        const isLiveAverage = index2 === 4 && liveKpiUnitTestTime && liveKpiUnitTestTimeSummary;
-        const isLiveUnit = index2 === 5 && liveUnitData;
-        const isLiveTile = Boolean(isLiveChannel || isLiveCompleted || isLiveYield || isLiveFailure || isLiveAverage || isLiveUnit);
-        const finishedTotal = liveKpiUnitTestTime ? liveKpiUnitTestTime.finished.passed + liveKpiUnitTestTime.finished.unrecoverable : 0;
-        const missingDuration = liveKpiUnitTestTime ? finishedTotal - liveKpiUnitTestTime.units.length : 0;
-        const k = isLiveChannel ? {
-          ...demoKpi,
-          value: livePeriod.channels_tested.toLocaleString('en-US'),
-          delta: '',
-          sub: `${livePeriod.attempts.toLocaleString('en-US')} ${livePeriod.attempts === 1 ? 'attempt' : 'attempts'} · ${livePeriod.units.toLocaleString('en-US')} ${livePeriod.units === 1 ? 'unit' : 'units'}`,
-          line: liveSpark.line,
-          area: liveSpark.area,
-        } : isLiveCompleted ? {
-          ...demoKpi,
-          value: finishedTotal.toLocaleString('en-US'),
-          delta: '',
-          sub: `${liveKpiUnitTestTime.finished.passed.toLocaleString('en-US')} passed · ${liveKpiUnitTestTime.finished.unrecoverable.toLocaleString('en-US')} unrecoverable`,
-          line: '',
-          area: '',
-        } : isLiveYield ? {
-          ...demoKpi,
-          label: 'First-pass yield (proxy)',
-          value: liveYield === null ? '—' : `${(liveYield * 100).toFixed(1)}%`,
-          delta: '',
-          sub: `${liveFirstPass.units.first_pass.toLocaleString('en-US')} of ${liveFirstPass.units.finished.toLocaleString('en-US')} finished ${liveFirstPass.units.finished === 1 ? 'unit' : 'units'}, no failed first reading or replacement${liveFirstPass.units.first_pass_unknown > 0 ? ` · ${liveFirstPass.units.first_pass_unknown.toLocaleString('en-US')} unknown` : ''}`,
-          line: '',
-          area: '',
-        } : isLiveFailure ? {
-          ...demoKpi,
-          value: liveFailurePeriod.rate === null ? '—' : `${(liveFailurePeriod.rate * 100).toFixed(1)}%`,
-          delta: '',
-          sub: `${liveFailurePeriod.failed.toLocaleString('en-US')} of ${liveFailurePeriod.observed.toLocaleString('en-US')} first channel observations · strict > run limits`,
-          line: '',
-          area: '',
-        } : isLiveAverage ? {
-          ...demoKpi,
-          label: 'Avg test time per unit',
-          value: liveKpiUnitTestTimeSummary.meanMs === null ? '—' : formatDuration(liveKpiUnitTestTimeSummary.meanMs / 1000),
-          delta: '',
-          sub: `${liveKpiUnitTestTimeSummary.n.toLocaleString('en-US')} finished ${liveKpiUnitTestTimeSummary.n === 1 ? 'unit' : 'units'}${liveKpiUnitTestTimeSummary.sampleLabel ? ` · ${liveKpiUnitTestTimeSummary.sampleLabel}` : ''}`,
-          line: '',
-          area: '',
-        } : isLiveUnit ? {
-          ...demoKpi,
-          value: liveUnitData.counts.failing_no_measured_recovery.toLocaleString('en-US'),
-          delta: '',
-          sub: 'currently failing, no measured recovery',
-          line: '',
-          area: '',
-        } : demoKpi;
-        const lastPoint = isLiveChannel ? k.line.split(' ').at(-1)?.split(',') : null;
-        return <Fragment key={index2}>
-        <div style={css("background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 16px 12px;display:flex;flex-direction:column;gap:6px;min-width:0")}>
-          <span style={css("display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px;font-size:12.5px;color:var(--muted);font-weight:500")}>
-            <span title={isLiveUnit ? 'Current measured status; this is not a scrap or reject record.' : isLiveYield ? 'Proxy: strict first-pass yield needs a recorded first manufacturing test.' : undefined}>{k.label}</span>
-            <span title={isLiveUnit ? 'Current measured status; this is not a scrap or reject record.' : undefined} style={css(isLiveTile
-              ? "white-space:nowrap;font-size:10px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;padding:3px 7px;border-radius:999px;background:color-mix(in srgb,var(--accent) 10%,var(--panel));color:var(--accent-ink)"
-              : "white-space:nowrap;font-size:10px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;padding:3px 7px;border-radius:999px;background:var(--panel2);color:var(--muted)")}>{isLiveTile ? 'Live · test database' : 'Demo'}</span>
-          </span>
-          {isLiveChannel && <span style={css("font-size:10.5px;color:var(--muted)")}>Channels with test activity · {includedPurposes}</span>}
-          {(isLiveCompleted || isLiveAverage || isLiveYield) && <span style={css("font-size:10.5px;color:var(--muted)")}>Finished units · {includedPurposes}</span>}
-          {isLiveFailure && <span style={css("font-size:10.5px;color:var(--muted)")}>First observation per run-channel · {includedPurposes}</span>}
-          <div style={css("display:flex;align-items:baseline;gap:8px;flex-wrap:wrap")}>
-            <span style={css("font-size:30px;line-height:1.05;font-weight:650;letter-spacing:-0.025em;font-variant-numeric:tabular-nums;color:" + String(k.valueColor))}>{k.value}</span>
-            {!isLiveTile && <span style={css("font-size:12px;font-weight:600;padding:2px 7px;border-radius:6px;background:" + String(k.dBg) + ";color:" + String(k.dFg) + ";white-space:nowrap")}>{k.delta}</span>}
-          </div>
-          <span style={css("font-size:12px;color:var(--muted);min-height:17px")}>{k.sub}</span>
-          {isLiveCompleted && <span style={css("font-size:11px;color:var(--muted)")}>Not a final manufacturing disposition.</span>}
-          {isLiveYield && liveFirstPass.incomplete && <span style={css("font-size:11px;color:var(--warn-fg)")}>Bounded cohort is incomplete.</span>}
-          {isLiveCompleted && liveKpiUnitTestTime.incomplete && <span style={css("font-size:11px;color:var(--warn-fg)")}>Bounded cohort is incomplete.</span>}
-          {isLiveAverage && missingDuration > 0 && <span style={css("font-size:11px;color:var(--muted)")}>{missingDuration.toLocaleString('en-US')} finished without a known duration, not averaged.</span>}
-          {isLiveFailure && liveFailurePeriod.unknown_criteria > 0 && <span style={css("font-size:11px;color:var(--warn-fg)")}>{liveFailurePeriod.unknown_criteria.toLocaleString('en-US')} first observations excluded: unknown criteria</span>}
-          {isLiveUnit && <span style={css("font-size:11px;color:var(--ink2)")}>+ {liveUnitData.counts.failing_needs_analysis.toLocaleString('en-US')} need analysis · {liveUnitData.counts.failing_recovery_available.toLocaleString('en-US')} recovery available</span>}
-          {isLiveUnit && liveUnitData.incomplete && <span style={css("font-size:11px;color:var(--warn-fg)")}>Bounded cohort is incomplete.</span>}
-          {isLiveUnit && <button type="button" onClick={() => setUnitStatusRefresh(value => value + 1)} style={css("align-self:flex-start;min-height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink2);font-size:10.5px;font-weight:600")}>Refresh unit status</button>}
-          {!isLiveUnit && !isLiveCompleted && !isLiveAverage && !isLiveYield && <svg viewBox="0 0 160 34" preserveAspectRatio="none" aria-hidden="true" style={css("width:100%;height:30px;display:block;margin-top:2px")}>
-            {!isLiveFailure && <path d={k.area} style={css("fill:" + String(accent) + ";fill-opacity:0.08;stroke:none")}></path>}
-            {!isLiveFailure && <polyline points={k.line} vectorEffect="non-scaling-stroke" style={css("fill:none;stroke:" + String(accent) + ";stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round")}></polyline>}
-            {isLiveFailure && liveFailureSpark.segments.map((path, index) => <path key={index} d={path} vectorEffect="non-scaling-stroke" style={css("fill:none;stroke:" + String(accent) + ";stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round")} />)}
-            {isLiveFailure && liveFailureSpark.points.map(point => <circle key={point.index} cx={point.x} cy={point.y} r="1.4" vectorEffect="non-scaling-stroke" style={css("fill:var(--panel);stroke:" + String(accent) + ";stroke-width:1.2")} />)}
-            {isLiveChannel && lastPoint && <circle cx={lastPoint[0]} cy={lastPoint[1]} r="3" vectorEffect="non-scaling-stroke" style={css("fill:var(--panel);stroke:" + String(accent) + ";stroke-width:1.5;stroke-dasharray:2 1")} />}
-          </svg>}
-        </div>
-      </Fragment>})}
+      <KpiTile label="Channels tested" ready={Boolean(livePeriod && liveSpark)} status={tileStatus(channelActivity)} caption={`Channels with test activity · ${includedPurposes}`}
+        value={livePeriod?.channels_tested.toLocaleString('en-US') ?? ''}
+        sub={livePeriod ? `${livePeriod.attempts.toLocaleString('en-US')} ${livePeriod.attempts === 1 ? 'attempt' : 'attempts'} · ${livePeriod.units.toLocaleString('en-US')} ${livePeriod.units === 1 ? 'unit' : 'units'}` : ''}>
+        {liveSpark && <svg viewBox="0 0 160 34" preserveAspectRatio="none" aria-hidden="true" style={css("width:100%;height:30px;display:block;margin-top:2px")}>
+          <path d={liveSpark.area} style={css("fill:" + String(accent) + ";fill-opacity:0.08;stroke:none")}></path>
+          <polyline points={liveSpark.line} vectorEffect="non-scaling-stroke" style={css("fill:none;stroke:" + String(accent) + ";stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round")}></polyline>
+          {lastPoint && <circle cx={lastPoint[0]} cy={lastPoint[1]} r="3" vectorEffect="non-scaling-stroke" style={css("fill:var(--panel);stroke:" + String(accent) + ";stroke-width:1.5;stroke-dasharray:2 1")} />}
+        </svg>}
+      </KpiTile>
+      <KpiTile label="Units completed" ready={Boolean(liveKpiUnitTestTime)} status={tileStatus(kpiUnitTestTime)} caption={`Finished units · ${includedPurposes}`}
+        value={finishedTotal.toLocaleString('en-US')}
+        sub={liveKpiUnitTestTime ? `${liveKpiUnitTestTime.finished.passed.toLocaleString('en-US')} passed · ${liveKpiUnitTestTime.finished.unrecoverable.toLocaleString('en-US')} unrecoverable` : ''}>
+        <span style={css("font-size:11px;color:var(--muted)")}>Not a final manufacturing disposition.</span>
+        {liveKpiUnitTestTime?.incomplete && <span style={css("font-size:11px;color:var(--warn-fg)")}>Bounded cohort is incomplete.</span>}
+      </KpiTile>
+      <KpiTile label="First-pass yield (proxy)" title="Proxy: strict first-pass yield needs a recorded first manufacturing test." ready={Boolean(liveFirstPass)} status={tileStatus(firstPassKpis)} caption={`Finished units · ${includedPurposes}`}
+        value={liveYield === null ? '—' : `${(liveYield * 100).toFixed(1)}%`}
+        sub={liveFirstPass ? `${liveFirstPass.units.first_pass.toLocaleString('en-US')} of ${liveFirstPass.units.finished.toLocaleString('en-US')} finished ${liveFirstPass.units.finished === 1 ? 'unit' : 'units'}, no failed first reading or replacement${liveFirstPass.units.first_pass_unknown > 0 ? ` · ${liveFirstPass.units.first_pass_unknown.toLocaleString('en-US')} unknown` : ''}` : ''}>
+        {liveFirstPass?.incomplete && <span style={css("font-size:11px;color:var(--warn-fg)")}>Bounded cohort is incomplete.</span>}
+      </KpiTile>
+      <KpiTile label="Channel failure rate" ready={Boolean(liveFailurePeriod && liveFailureSpark)} status={tileStatus(failureRate)} caption={`First observation per run-channel · ${includedPurposes}`}
+        value={liveFailurePeriod ? (liveFailurePeriod.rate === null ? '—' : `${(liveFailurePeriod.rate * 100).toFixed(1)}%`) : ''}
+        sub={liveFailurePeriod ? `${liveFailurePeriod.failed.toLocaleString('en-US')} of ${liveFailurePeriod.observed.toLocaleString('en-US')} first channel observations · strict > run limits` : ''}>
+        {liveFailurePeriod && liveFailurePeriod.unknown_criteria > 0 && <span style={css("font-size:11px;color:var(--warn-fg)")}>{liveFailurePeriod.unknown_criteria.toLocaleString('en-US')} first observations excluded: unknown criteria</span>}
+        {liveFailureSpark && <svg viewBox="0 0 160 34" preserveAspectRatio="none" aria-hidden="true" style={css("width:100%;height:30px;display:block;margin-top:2px")}>
+          {liveFailureSpark.segments.map((path, index) => <path key={index} d={path} vectorEffect="non-scaling-stroke" style={css("fill:none;stroke:" + String(accent) + ";stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round")} />)}
+          {liveFailureSpark.points.map(point => <circle key={point.index} cx={point.x} cy={point.y} r="1.4" vectorEffect="non-scaling-stroke" style={css("fill:var(--panel);stroke:" + String(accent) + ";stroke-width:1.2")} />)}
+        </svg>}
+      </KpiTile>
+      <KpiTile label="Avg test time per unit" ready={Boolean(liveKpiUnitTestTime && liveKpiUnitTestTimeSummary)} status={tileStatus(kpiUnitTestTime)} caption={`Finished units · ${includedPurposes}`}
+        value={liveKpiUnitTestTimeSummary?.meanMs == null ? '—' : formatDuration(liveKpiUnitTestTimeSummary.meanMs / 1000)}
+        sub={liveKpiUnitTestTimeSummary ? `${liveKpiUnitTestTimeSummary.n.toLocaleString('en-US')} finished ${liveKpiUnitTestTimeSummary.n === 1 ? 'unit' : 'units'}${liveKpiUnitTestTimeSummary.sampleLabel ? ` · ${liveKpiUnitTestTimeSummary.sampleLabel}` : ''}` : ''}>
+        {missingDuration > 0 && <span style={css("font-size:11px;color:var(--muted)")}>{missingDuration.toLocaleString('en-US')} finished without a known duration, not averaged.</span>}
+      </KpiTile>
+      <KpiTile label="Unrecoverable units" title="Current measured status; this is not a scrap or reject record." ready={Boolean(liveUnitData)} status={tileStatus(unitStatus)}
+        value={liveUnitData?.counts.failing_no_measured_recovery.toLocaleString('en-US') ?? ''} valueColor={liveUnitData && liveUnitData.counts.failing_no_measured_recovery > 0 ? 'var(--bad-fg)' : 'var(--ink)'}
+        sub="currently failing, no measured recovery">
+        {liveUnitData && <span style={css("font-size:11px;color:var(--ink2)")}>+ {liveUnitData.counts.failing_needs_analysis.toLocaleString('en-US')} need analysis · {liveUnitData.counts.failing_recovery_available.toLocaleString('en-US')} recovery available</span>}
+        {liveUnitData?.incomplete && <span style={css("font-size:11px;color:var(--warn-fg)")}>Bounded cohort is incomplete.</span>}
+        <button type="button" onClick={() => setUnitStatusRefresh(value => value + 1)} style={css("align-self:flex-start;min-height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink2);font-size:10.5px;font-weight:600")}>Refresh unit status</button>
+      </KpiTile>
     </section>
 
     <section style={css("display:flex;flex-wrap:wrap;gap:12px")}>
-      {!liveUnitTestTime && <div style={css("flex:3 1 640px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 18px 10px;display:flex;flex-direction:column;gap:12px")}>
-        <div style={css("display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px")}>
-          <div style={css("display:flex;flex-direction:column;gap:3px")}>
-            <h2 style={css("margin:0;font-size:16px;font-weight:600")}>Insertion-loss test time by configuration</h2>
-            <span style={css("font-size:12.5px;color:var(--muted)")}>Run start to run end, complete production runs, last 30 days. Select a row to inspect its distribution.</span>
-          </div>
-          <a href="#/queries" className="lnk" style={css("font-size:13px;display:inline-flex;align-items:center;min-height:32px;white-space:nowrap")}>Open in console</a>
-        </div>
-        <ConfigurationTable rows={cfgRows} onSelect={cfg => setState(current => ({ ...current, cfg }))} />
-      </div>}
-
-      <div id="unit-test-time-panel" style={css((liveUnitTestTime ? "flex:1 1 100%;" : "flex:2 1 380px;") + "min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px")}>
+      <div id="unit-test-time-panel" style={css("flex:1 1 100%;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px")}>
         {liveUnitTestTime && liveUnitTestTimeSummary ? <>
           <div style={css("display:flex;justify-content:space-between;align-items:flex-start;gap:10px")}>
             <div style={css("display:flex;flex-direction:column;gap:3px")}>
@@ -666,28 +636,8 @@ export default function Overview() {
             {liveUnitTestTime.incomplete && <span style={css("color:var(--warn-fg)")}>Bounded cohort is incomplete.</span>}
           </div>
         </> : <>
-          <div style={css("display:flex;flex-direction:column;gap:3px")}>
-            <h2 style={css("margin:0;font-size:16px;font-weight:600")}>Time to test one unit</h2>
-            <span style={css("font-size:12.5px;color:var(--muted)")}>{sel.title} · {sel.units} units, last 30 days</span>
-          </div>
-          <div style={css("display:flex;flex-wrap:wrap;gap:8px")}>
-            <div style={css("flex:1 1 80px;padding:8px 10px;border-radius:9px;background:var(--panel2)")}><div style={css("font-size:11.5px;color:var(--muted)")}>Average</div><div style={css("font-size:17px;font-weight:650;font-variant-numeric:tabular-nums")}>{sel.avg}</div></div>
-            <div style={css("flex:1 1 80px;padding:8px 10px;border-radius:9px;background:var(--panel2)")}><div style={css("font-size:11.5px;color:var(--muted)")}>Median</div><div style={css("font-size:17px;font-weight:650;font-variant-numeric:tabular-nums")}>{sel.med}</div></div>
-            <div style={css("flex:1 1 80px;padding:8px 10px;border-radius:9px;background:var(--panel2)")}><div style={css("font-size:11.5px;color:var(--muted)")}>Slowest 10%</div><div style={css("font-size:17px;font-weight:650;font-variant-numeric:tabular-nums")}>{sel.p90}+</div></div>
-          </div>
-          <svg id="configuration-histogram" viewBox="0 0 400 200" role="img" aria-label={sel.aria} style={css("width:100%;height:auto;display:block")}>
-            <line x1="12" x2="388" y1="160" y2="160" style={css("stroke:var(--line);stroke-width:1")}></line>
-            {hist.map((h, index4) => <Fragment key={index4}>
-              <g >
-                <rect x={h.x} y={h.y} width={h.w} height={h.h} rx="3" style={css("fill:" + String(h.fill))}></rect>
-                <text x={h.cx} y={h.vy} style={css("font-size:11px;font-weight:600;fill:var(--ink2);text-anchor:middle;font-family:'Geist Mono',monospace")}>{h.count}</text>
-                <text x={h.lx} y="176" style={css("font-size:11px;fill:var(--muted);text-anchor:middle;font-family:'Geist Mono',monospace")}>{h.label}</text>
-              </g>
-            </Fragment>)}
-            <line x1={meanX} x2={meanX} y1="26" y2="160" style={css("stroke:var(--ink);stroke-width:1.4;stroke-dasharray:4 3")}></line>
-            <text x={meanLX} y="20" style={css("font-size:11.5px;font-weight:600;fill:var(--ink);text-anchor:middle")}>avg {sel.avg}</text>
-            <text x="200" y="196" style={css("font-size:11px;fill:var(--muted);text-anchor:middle")}>minutes per unit</text>
-          </svg>
+          <h2 style={css("margin:0;font-size:16px;font-weight:600")}>Time to test one unit</h2>
+          <PanelStatus state={loadStatus(unitTestTime)} onRetry={() => setUnitTestTimeRefresh(value => value + 1)} />
         </>}
       </div>
     </section>
@@ -696,36 +646,14 @@ export default function Overview() {
       <div style={css("flex:1 1 480px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:10px")}>
         <div style={css("display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px")}>
           <div style={css("display:flex;flex-direction:column;gap:3px")}>
-            <h2 style={css("margin:0;font-size:16px;font-weight:600")}>Daily channel failure rate</h2>
-            <span style={css("font-size:12.5px;color:var(--muted)")}>{liveFailureData ? `First observation per run-channel; retest runs have their own first observations. Thirty complete Pacific dates plus today, partial.${state.range === 'month' ? '' : ` Shaded: ${RANGE_PHRASE[state.range]}.`}` : 'First-pass channels over the fail limit at either wavelength, last 20 workdays.'}</span>
-            <span style={css(liveFailureData
-              ? "align-self:flex-start;font-size:10px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;padding:3px 7px;border-radius:999px;background:color-mix(in srgb,var(--accent) 10%,var(--panel));color:var(--accent-ink)"
-              : "align-self:flex-start;font-size:10px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;padding:3px 7px;border-radius:999px;background:var(--panel2);color:var(--muted)")}>{liveFailureData ? `Live · test database · ${includedPurposes}` : 'Demo'}</span>
+            <span style={css("display:flex;align-items:center;flex-wrap:wrap;gap:7px")}><h2 style={css("margin:0;font-size:16px;font-weight:600")}>Daily channel failure rate</h2>{liveFailureData && <span className="live-unit-badge">{`Live · test database · ${includedPurposes}`}</span>}</span>
+            {liveFailureData && <span style={css("font-size:12.5px;color:var(--muted)")}>{`First observation per run-channel; retest runs have their own first observations. Thirty complete Pacific dates plus today, partial.${state.range === 'month' ? '' : ` Shaded: ${RANGE_PHRASE[state.range]}.`}`}</span>}
           </div>
           <div style={css("display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px 14px;font-size:12px;color:var(--muted);align-items:center")}>
-            <span style={css("display:inline-flex;align-items:center;gap:6px")}><span style={css("width:14px;height:2.5px;background:" + String(accent) + ";border-radius:2px")}></span>Daily</span>
-            <span style={css("display:inline-flex;align-items:center;gap:6px")}><span style={css("width:14px;border-top:1.5px dashed var(--muted)")}></span>{liveFailureData ? 'Strict > run limits' : '30-day avg 3.9%'}</span>
+            {liveFailureData && <span style={css("display:inline-flex;align-items:center;gap:6px")}><span style={css("width:14px;height:2.5px;background:" + String(accent) + ";border-radius:2px")}></span>Daily · strict &gt; run limits</span>}
             <button type="button" onClick={() => setFailureRefresh(value => value + 1)} style={css("min-height:32px;padding:0 9px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--ink2);font-size:11.5px;font-weight:600")}>Refresh failure rate</button>
           </div>
         </div>
-        {!liveFailureData && <svg viewBox="0 0 640 220" role="img" aria-label="Line chart of daily channel failure rate over 20 workdays, ranging 3.3 to 4.5 percent, 4.1 percent today" style={css("width:100%;height:auto;display:block")}>
-          {lineGrid.map((g, index5) => <Fragment key={index5}>
-            <g >
-              <line x1="44" x2="624" y1={g.y} y2={g.y} style={css("stroke:var(--grid);stroke-width:1")}></line>
-              <text x="36" y={g.ty} style={css("font-size:11px;fill:var(--muted);text-anchor:end;font-family:'Geist Mono',monospace")}>{g.label}</text>
-            </g>
-          </Fragment>)}
-          <line x1="44" x2="624" y1={avgY} y2={avgY} style={css("stroke:var(--muted);stroke-width:1;stroke-dasharray:4 4")}></line>
-          <path d={areaPath} style={css("fill:" + String(accent) + ";fill-opacity:0.10;stroke:none")}></path>
-          <path d={linePath} style={css("fill:none;stroke:" + String(accent) + ";stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round")}></path>
-          {dots.map((p, index6) => <Fragment key={index6}>
-            <g >
-              <circle cx={p.x} cy={p.y} r={p.r} style={css("fill:var(--panel);stroke:" + String(accent) + ";stroke-width:1.8")}></circle>
-              <text x={p.x} y="208" style={css("font-size:11px;fill:var(--muted);text-anchor:middle")}>{p.label}</text>
-            </g>
-          </Fragment>)}
-          <text x={lastX} y={lastY} style={css("font-size:12px;font-weight:650;fill:var(--ink);text-anchor:end")}>4.1% today</text>
-        </svg>}
         {liveFailureData && liveFailureChart && <svg viewBox="0 0 640 220" role="img" aria-label={`Live daily first-observation run-channel failure rate using strict greater-than each run's saved limit snapshot, Pacific dates ${liveFailureData.daily[0].date} through ${liveFailureData.daily.at(-1)?.date}; null-rate dates are gaps and today is partial`} style={css("width:100%;height:auto;display:block")}>
           <desc>Q02 first-observation failure fraction by Pacific local date. Retest runs have their own first observations. Equality at a saved run limit passes; only strict greater-than fails.</desc>
           {liveFailureChart.band && <rect data-selected-range="true" x={liveFailureChart.band.x} y={liveFailureChart.y0} width={liveFailureChart.band.width} height={liveFailureChart.y1 - liveFailureChart.y0} style={css("fill:var(--accent);fill-opacity:0.07")}></rect>}
@@ -739,40 +667,34 @@ export default function Overview() {
           </circle>)}
           {liveFailureChart.labels.map(label => <text key={label.date} x={label.x} y="208" style={css("font-size:11px;fill:var(--muted);text-anchor:middle")}>{label.date}</text>)}
         </svg>}
+        {!liveFailureData && <PanelStatus state={loadStatus(failureRate)} onRetry={() => setFailureRefresh(value => value + 1)} />}
       </div>
 
       <div style={css("flex:1 1 480px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:10px")}>
         <div style={css("display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px")}>
           <div style={css("display:flex;flex-direction:column;gap:3px")}>
-            <h2 style={css("margin:0;font-size:16px;font-weight:600")}>Channels tested per day</h2>
-            <span style={css("font-size:12.5px;color:var(--muted)")}>{liveChannelData ? `Thirty complete local dates plus today in Pacific time; today is partial.${state.range === 'month' ? '' : ` Full bars are ${RANGE_PHRASE[state.range]}.`}` : 'Last 14 days. Today is partial, as of 08:27.'}</span>
-            <span style={css(liveChannelData
-              ? "align-self:flex-start;font-size:10px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;padding:3px 7px;border-radius:999px;background:color-mix(in srgb,var(--accent) 10%,var(--panel));color:var(--accent-ink)"
-              : "align-self:flex-start;font-size:10px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;padding:3px 7px;border-radius:999px;background:var(--panel2);color:var(--muted)")}>{liveChannelData ? `Live · test database · ${includedPurposes}` : 'Demo'}</span>
+            <span style={css("display:flex;align-items:center;flex-wrap:wrap;gap:7px")}><h2 style={css("margin:0;font-size:16px;font-weight:600")}>Channels tested per day</h2>{liveChannelData && <span className="live-unit-badge">{`Live · test database · ${includedPurposes}`}</span>}</span>
+            {liveChannelData && <span style={css("font-size:12.5px;color:var(--muted)")}>{`Thirty complete local dates plus today in Pacific time; today is partial.${state.range === 'month' ? '' : ` Full bars are ${RANGE_PHRASE[state.range]}.`}`}</span>}
           </div>
           <div style={css("display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px 14px;font-size:12px;color:var(--muted);align-items:center")}>
-            <span style={css("display:inline-flex;align-items:center;gap:6px")}><span style={css("width:10px;height:10px;border-radius:3px;background:" + String(accent))}></span>{liveChannelData ? 'Local date' : 'Workday'}</span>
-            <span style={css("display:inline-flex;align-items:center;gap:6px")}><span style={css("width:10px;height:10px;border-radius:3px;background:color-mix(in srgb," + String(accent) + " 35%,var(--panel))")}></span>Today, partial</span>
+            {liveChannelData && <span style={css("display:inline-flex;align-items:center;gap:6px")}><span style={css("width:10px;height:10px;border-radius:3px;background:color-mix(in srgb," + String(accent) + " 35%,var(--panel))")}></span>Today, partial</span>}
             <button type="button" onClick={() => setChannelRefresh(value => value + 1)} style={css("min-height:32px;padding:0 9px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--ink2);font-size:11.5px;font-weight:600")}>Refresh channel activity</button>
           </div>
         </div>
-        <svg viewBox="0 0 640 220" role="img" aria-label={liveChannelData ? `Live bar chart of channels with test activity for 31 Pacific local dates, ${includedPurposes}; ${liveChannelData.daily.at(-1)?.channels_tested ?? 0} today so far` : 'Bar chart of channels tested per day, about 2,300 to 2,600 per workday, 1,008 so far today'} style={css("width:100%;height:auto;display:block")}>
-          {(liveChart?.barGrid ?? barGrid).map((g, index7) => <Fragment key={index7}>
-            <g >
+        {liveChannelData && liveChart ? <>
+        <svg viewBox="0 0 640 220" role="img" aria-label={`Live bar chart of channels with test activity for 31 Pacific local dates, ${includedPurposes}; ${liveChannelData.daily.at(-1)?.channels_tested ?? 0} today so far`} style={css("width:100%;height:auto;display:block")}>
+          {liveChart.barGrid.map((g, index7) => <g key={index7}>
               <line x1="48" x2="624" y1={g.y} y2={g.y} style={css("stroke:var(--grid);stroke-width:1")}></line>
               <text x="40" y={g.ty} style={css("font-size:11px;fill:var(--muted);text-anchor:end;font-family:'Geist Mono',monospace")}>{g.label}</text>
-            </g>
-          </Fragment>)}
-          {(liveChart?.bars ?? bars).map((b, index8) => <Fragment key={index8}>
-            <g >
-              {'date' in b && <title>{`${String(b.date)}: ${b.value || '0'} channels with test activity${'partial' in b && b.partial === true ? ' (partial)' : ''}`}</title>}
-              <rect x={b.x} y={b.y} width={'w' in b ? String(b.w) : '28'} height={b.h} rx="4" style={css("fill:" + String(b.fill) + ('partial' in b && b.partial === true ? ';stroke:var(--accent);stroke-width:1;stroke-dasharray:2 2' : '') + ('dim' in b && b.dim ? ';opacity:0.28' : ''))}></rect>
-              {!liveChannelData && <text x={b.cx} y={b.vy} style={css("font-size:10px;fill:var(--ink2);text-anchor:middle;font-family:'Geist Mono',monospace")}>{b.value}</text>}
+            </g>)}
+          {liveChart.bars.map((b, index8) => <g key={index8}>
+              <title>{`${b.date}: ${b.value || '0'} channels with test activity${b.partial ? ' (partial)' : ''}`}</title>
+              <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="4" style={css("fill:" + String(b.fill) + (b.partial ? ';stroke:var(--accent);stroke-width:1;stroke-dasharray:2 2' : '') + (b.dim ? ';opacity:0.28' : ''))}></rect>
               <text x={b.cx} y="190" style={css("font-size:10.5px;fill:var(--muted);text-anchor:middle")}>{b.wd}</text>
               <text x={b.cx} y="206" style={css("font-size:11px;fill:var(--ink2);text-anchor:middle;font-weight:500")}>{b.day}</text>
-            </g>
-          </Fragment>)}
+            </g>)}
         </svg>
+        </> : <PanelStatus state={loadStatus(channelActivity)} onRetry={() => setChannelRefresh(value => value + 1)} />}
       </div>
     </section>
 
@@ -784,28 +706,25 @@ export default function Overview() {
               <h2 style={css("margin:0;font-size:16px;font-weight:600")}>Unit outcomes</h2>
               {liveUnitData && <span className="live-unit-badge">Live · test database</span>}
             </span>
-            {liveUnitData
-              ? <span style={css("font-size:12.5px;color:var(--muted)")}>Current status of {liveUnitData.counts.cohort_units.toLocaleString('en-US')} units tested {d.label}.{liveUnitData.incomplete && <span style={css("color:var(--warn-fg)")}> Bounded cohort is incomplete.</span>}</span>
-              : <span style={css("font-size:12.5px;color:var(--muted)")}>{d.outCaption}</span>}
+            {liveUnitData && <span style={css("font-size:12.5px;color:var(--muted)")}>Current status of {liveUnitData.counts.cohort_units.toLocaleString('en-US')} units tested {RANGE_PHRASE[state.range] === 'last 30 days' ? 'in the last 30 days' : RANGE_PHRASE[state.range]}.{liveUnitData.incomplete && <span style={css("color:var(--warn-fg)")}> Bounded cohort is incomplete.</span>}</span>}
           </div>
-          <a href="#/failures" className="lnk" style={css("font-size:13px;display:inline-flex;align-items:center;min-height:32px")}>Failure examples</a>
+          <a href="#/failures" className="lnk" style={css("font-size:13px;display:inline-flex;align-items:center;min-height:32px")}>Failures &amp; replacements</a>
         </div>
-        <div role="img" aria-label={liveUnitOutcomes?.aria ?? d.outAria} style={css(`display:flex;height:16px;border-radius:5px;overflow:hidden;gap:${liveUnitOutcomes ? '0' : '2px'}${liveUnitOutcomes ? ';background:var(--line2)' : ''}`)}>
-          {liveUnitOutcomes
-            ? liveUnitOutcomes.outcomes.filter(outcome => outcome.count > 0).map(outcome => <div key={outcome.status} style={css(`width:${outcome.width};background:${outcome.color}`)} />)
-            : outSegs.map((s, index9) => <Fragment key={index9}><div style={css("width:" + String(s.pct) + "%;background:" + String(s.color))}></div></Fragment>)}
-        </div>
-        <div style={css("display:flex;flex-direction:column")}>
-          {(liveUnitOutcomes?.outcomes ?? outLegend).map((o, index10) => <Fragment key={'status' in o ? o.status : index10}>
-            <div style={css("display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line2)")}>
+        {liveUnitOutcomes && liveUnitData ? <>
+          <div role="img" aria-label={liveUnitOutcomes.aria} style={css("display:flex;height:16px;border-radius:5px;overflow:hidden;gap:0;background:var(--line2)")}>
+            {liveUnitOutcomes.outcomes.filter(outcome => outcome.count > 0).map(outcome => <div key={outcome.status} style={css(`width:${outcome.width};background:${outcome.color}`)} />)}
+          </div>
+          <div style={css("display:flex;flex-direction:column")}>
+            {liveUnitOutcomes.outcomes.map(o => <div key={o.status} style={css("display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line2)")}>
               <span style={css("display:flex;align-items:center;gap:9px")}><span style={css("width:10px;height:10px;border-radius:3px;background:" + String(o.color))}></span>{o.label}</span>
-              <span style={css("display:flex;align-items:baseline;gap:10px;font-variant-numeric:tabular-nums")}><span style={css("font-size:15px;font-weight:650")}>{typeof o.count === 'number' ? o.count.toLocaleString('en-US') : o.count}</span><span style={css("font-size:12px;color:var(--muted);min-width:44px;text-align:right")}>{o.share}</span></span>
-            </div>
-          </Fragment>)}
-        </div>
-        {liveUnitData && liveUnitData.counts.cohort_units === 0 && <span style={css("font-size:12.5px;color:var(--muted)")}>No units tested in this range.</span>}
-        {liveUnitData && <span style={css("font-size:11.5px;color:var(--muted)")}>Current measured status at extraction time. Not a first-pass yield or a final scrap decision.</span>}
-        {liveWavelengths ? <div id="failure-wavelengths" data-source="live-failure-wavelengths" style={css("display:flex;flex-direction:column;gap:10px;padding-top:12px;border-top:1px solid var(--line)")}>
+              <span style={css("display:flex;align-items:baseline;gap:10px;font-variant-numeric:tabular-nums")}><span style={css("font-size:15px;font-weight:650")}>{o.count.toLocaleString('en-US')}</span><span style={css("font-size:12px;color:var(--muted);min-width:44px;text-align:right")}>{o.share}</span></span>
+            </div>)}
+          </div>
+          {liveUnitData.counts.cohort_units === 0 && <span style={css("font-size:12.5px;color:var(--muted)")}>No units tested in this range.</span>}
+          <span style={css("font-size:11.5px;color:var(--muted)")}>Current measured status at extraction time. Not a first-pass yield or a final scrap decision.</span>
+        </> : <PanelStatus state={loadStatus(unitStatus)} onRetry={() => setUnitStatusRefresh(value => value + 1)} />}
+        <div id="failure-wavelengths" data-source="live-failure-wavelengths" style={css("display:flex;flex-direction:column;gap:10px;padding-top:12px;border-top:1px solid var(--line)")}>
+          {liveWavelengths ? <>
           <span style={css("display:flex;align-items:center;flex-wrap:wrap;gap:7px;font-size:13px;font-weight:600")}>Which wavelength fails<span className="live-unit-badge">Live · test database</span></span>
           <span style={css("font-size:11.5px;color:var(--muted)")}>First observation per run-channel; share of failed observations by which wavelength was over the saved limit.</span>
           {liveWavelengthBars.length === 0
@@ -823,32 +742,25 @@ export default function Overview() {
             {liveWavelengths.totals.unknown_criteria > 0 && `${liveWavelengths.totals.unknown_criteria.toLocaleString('en-US')} ${liveWavelengths.totals.unknown_criteria === 1 ? 'observation' : 'observations'} with unknown limits not counted. `}
             {liveWavelengths.incomplete && <span style={css("color:var(--warn-fg)")}>Run cap reached; results are incomplete.</span>}
           </span>}
-        </div> : <>
-        <div style={css("display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:1px solid var(--line)")}>
-          <span style={css("display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600")}>Which wavelength fails{liveUnitData && <span title="Example only; not from the test database." style={css("font-size:10px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;padding:3px 7px;border-radius:999px;background:var(--panel2);color:var(--muted)")}>Demo</span>}</span>
-          <div role="img" aria-label="Failed channels by wavelength: 1550 nm only 58 percent, 1310 nm only 27 percent, both 15 percent" style={css("display:flex;height:10px;border-radius:4px;overflow:hidden;gap:2px")}>
-            <div style={css("width:58%;background:var(--o1)")}></div><div style={css("width:27%;background:var(--o2)")}></div><div style={css("width:15%;background:var(--o3)")}></div>
-          </div>
-          <div style={css("display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--ink2)")}>
-            <span style={css("display:inline-flex;align-items:center;gap:6px")}><span style={css("width:9px;height:9px;border-radius:2px;background:var(--o1)")}></span>1550 nm only <b style={css("font-weight:650")}>58%</b></span>
-            <span style={css("display:inline-flex;align-items:center;gap:6px")}><span style={css("width:9px;height:9px;border-radius:2px;background:var(--o2)")}></span>1310 nm only <b style={css("font-weight:650")}>27%</b></span>
-            <span style={css("display:inline-flex;align-items:center;gap:6px")}><span style={css("width:9px;height:9px;border-radius:2px;background:var(--o3)")}></span>Both <b style={css("font-weight:650")}>15%</b></span>
-          </div>
+          </> : <>
+            <span style={css("font-size:13px;font-weight:600")}>Which wavelength fails</span>
+            <PanelStatus state={loadStatus(failureWavelengths)} />
+          </>}
         </div>
-        </>}
       </div>
 
       <div style={css("flex:1.4 1 440px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px")}>
         <div style={css("display:flex;flex-direction:column;gap:3px")}>
           <div style={css("display:flex;justify-content:space-between;align-items:flex-start;gap:10px")}>
             <span style={css("display:flex;align-items:center;flex-wrap:wrap;gap:7px")}>
-              <h2 style={css("margin:0;font-size:16px;font-weight:600")}>{liveStations ? `Stations, ${RANGE_PHRASE[state.range]}` : 'Stations, last 30 days'}</h2>
+              <h2 style={css("margin:0;font-size:16px;font-weight:600")}>{`Stations, ${RANGE_PHRASE[state.range]}`}</h2>
               {liveStations && <span className="live-unit-badge">Live · test database</span>}
             </span>
-            {liveStations && <button type="button" aria-label="Refresh station summary" onClick={() => setStationRefresh(value => value + 1)} style={css("min-height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink2);font-size:10.5px;font-weight:600")}>Refresh</button>}
+            <button type="button" aria-label="Refresh station summary" onClick={() => setStationRefresh(value => value + 1)} style={css("min-height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink2);font-size:10.5px;font-weight:600")}>Refresh</button>
           </div>
-          <span style={css("font-size:12.5px;color:var(--muted)")}>{liveStations ? 'Time is wall-clock run time per channel (median), so 24, 36 and 48-channel units compare fairly.' : 'Time is per channel so 24, 36 and 48-channel units compare fairly.'}</span>
+          <span style={css("font-size:12.5px;color:var(--muted)")}>Time is wall-clock run time per channel (median), so 24, 36 and 48-channel units compare fairly.</span>
         </div>
+        {liveStations && liveStationRows ? <>
         <div style={css("overflow-x:auto")}>
           <div role="table" aria-label="Station comparison" style={css("min-width:420px")}>
             <div role="row" style={css("display:grid;grid-template-columns:1fr 0.7fr 0.9fr 1.5fr 0.8fr;gap:10px;padding:0 4px 9px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);font-weight:500")}>
@@ -858,32 +770,22 @@ export default function Overview() {
               <span role="columnheader">Channel failure rate</span>
               <span role="columnheader" style={css("text-align:right")}>Retests</span>
             </div>
-            {liveStationRows ? liveStationRows.map(row => <div role="row" key={row.key} style={css("display:grid;grid-template-columns:1fr 0.7fr 0.9fr 1.5fr 0.8fr;gap:10px;align-items:center;padding:11px 4px;font-variant-numeric:tabular-nums;" + (row.total ? 'border-top:1px solid var(--line);margin-top:-1px' : 'border-bottom:1px solid var(--line2)'))}>
+            {liveStationRows.map(row => <div role="row" key={row.key} style={css("display:grid;grid-template-columns:1fr 0.7fr 0.9fr 1.5fr 0.8fr;gap:10px;align-items:center;padding:11px 4px;font-variant-numeric:tabular-nums;" + (row.total ? 'border-top:1px solid var(--line);margin-top:-1px' : 'border-bottom:1px solid var(--line2)'))}>
                 <span role="cell" style={css("font-weight:600")}>{row.name}</span>
                 <span role="cell" style={css("text-align:right;color:var(--ink2)" + (row.total ? ';font-weight:600' : ''))}>{row.units}</span>
                 <span role="cell" title={row.secondsTitle} style={css("text-align:right;color:var(--ink2)" + (row.total ? ';font-weight:600' : ''))}>{row.secondsPerChannel}</span>
                 <span role="cell" title={row.failTitle} style={css("display:flex;align-items:center;gap:8px")}><span style={css("flex:1;height:7px;border-radius:4px;background:var(--line2);overflow:hidden")}><span style={css("display:block;height:7px;border-radius:4px;width:" + row.barWidth + "%;background:" + String(accent))}></span></span><span style={css("min-width:40px;text-align:right;font-weight:600;color:var(--ink)")}>{row.failRate}</span></span>
                 <span role="cell" title={row.retestTitle} style={css("text-align:right;color:var(--ink2)" + (row.total ? ';font-weight:600' : ''))}>{row.retests}</span>
-              </div>) : stations.map((s, index11) => <Fragment key={index11}>
-              <div role="row" style={css("display:grid;grid-template-columns:1fr 0.7fr 0.9fr 1.5fr 0.8fr;gap:10px;align-items:center;padding:11px 4px;border-bottom:1px solid var(--line2);font-variant-numeric:tabular-nums")}>
-                <span role="cell" style={css("font-weight:600")}>{s.name}</span>
-                <span role="cell" style={css("text-align:right;color:var(--ink2)")}>{s.units}</span>
-                <span role="cell" style={css("text-align:right;color:var(--ink2)")}>{s.spc}</span>
-                <span role="cell" style={css("display:flex;align-items:center;gap:8px")}><span style={css("flex:1;height:7px;border-radius:4px;background:var(--line2);overflow:hidden")}><span style={css("display:block;height:7px;border-radius:4px;width:" + String(s.w) + "%;background:" + String(s.barColor))}></span></span><span style={css("min-width:40px;text-align:right;font-weight:600;color:" + String(s.fColor))}>{s.fail}</span></span>
-                <span role="cell" style={css("text-align:right;color:var(--ink2)")}>{s.retest}</span>
-              </div>
-            </Fragment>)}
+              </div>)}
           </div>
         </div>
-        {liveStations ? <div style={css("display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--muted)")}>
+        <div style={css("display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--muted)")}>
           {liveStations.stations.length === 0 && <span style={css("font-size:12.5px")}>No station activity {state.range === 'month' ? 'in the last 30 days' : RANGE_PHRASE[state.range]}.</span>}
           <span>Station-level only. Rates pool first observations; a station with few runs can swing widely.</span>
           {liveStations.totals.unknown_criteria > 0 && <span>{liveStations.totals.unknown_criteria.toLocaleString('en-US')} observations with unknown limits not counted.</span>}
           {liveStations.incomplete && <span style={css("color:var(--warn-fg)")}>Run cap reached; results are incomplete.</span>}
-        </div> : <div style={css("display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:10px;background:var(--warn-bg);color:var(--warn-fg);font-size:12.5px")}>
-          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" style={css("flex:0 0 auto;margin-top:1px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round")}><path d="M12 3l9.5 17h-19z"></path><path d="M12 10v4M12 17.5v.01"></path></svg>
-          <span >Station 2 fails 0.5 pts above the line average and retests the most. Worth checking its reference and patch cords.</span>
-        </div>}
+        </div>
+        </> : <PanelStatus state={loadStatus(stationSummary)} onRetry={() => setStationRefresh(value => value + 1)} />}
       </div>
 
       <div style={css("flex:1.2 1 380px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px")}>
@@ -893,42 +795,36 @@ export default function Overview() {
               <h2 style={css("margin:0;font-size:16px;font-weight:600")}>Failures by logical channel</h2>
               {liveChannelFailures && <span className="live-unit-badge">Live · test database</span>}
             </span>
-            {liveChannelFailures
-              ? <span style={css("font-size:12.5px;color:var(--muted)")}>First observation per run-channel, strict &gt; each run's saved limit · {liveChannelFailures.runs.toLocaleString('en-US')} {liveChannelFailures.runs === 1 ? 'run' : 'runs'} {d.label}.</span>
-              : <span style={css("font-size:12.5px;color:var(--muted)")}>48-channel units, first pass, last 30 days.</span>}
+            {liveChannelFailures && <span style={css("font-size:12.5px;color:var(--muted)")}>First observation per run-channel, strict &gt; each run's saved limit · {liveChannelFailures.runs.toLocaleString('en-US')} {liveChannelFailures.runs === 1 ? 'run' : 'runs'} {RANGE_PHRASE[state.range] === 'last 30 days' ? 'in the last 30 days' : RANGE_PHRASE[state.range]}.</span>}
           </div>
-          {liveChannelFailures && <button type="button" aria-label="Refresh channel failures" onClick={() => setChannelFailuresRefresh(value => value + 1)} style={css("align-self:flex-start;min-height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink2);font-size:10.5px;font-weight:600")}>Refresh</button>}
+          <button type="button" aria-label="Refresh channel failures" onClick={() => setChannelFailuresRefresh(value => value + 1)} style={css("align-self:flex-start;min-height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink2);font-size:10.5px;font-weight:600")}>Refresh</button>
         </div>
+        {liveChannelFailures && liveHeatmap ? <>
         <div style={css("display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px")}>
-          {liveHeatmap ? liveHeatmap.cells.map(cell => {
+          {liveHeatmap.cells.map(cell => {
             const tone = cell.level === null ? { bg: 'var(--panel2)', fg: 'var(--muted)' } : LIVE_HEAT_RAMP[cell.level];
             return <div key={cell.channel} title={cell.title} style={css("aspect-ratio:1/0.82;border-radius:6px;padding:4px 5px;display:flex;flex-direction:column;justify-content:space-between;background:" + tone.bg + ";color:" + tone.fg + ";outline:" + (cell.highlight ? '2px solid var(--ink)' : 'none'))}>
               <span style={css("font-size:10px;opacity:0.8;line-height:1")}>{cell.channel}</span>
               <span style={css("font-size:12.5px;font-weight:650;font-family:'Geist Mono',monospace;text-align:right;line-height:1")}>{cell.failed === null ? '—' : cell.failed.toLocaleString('en-US')}</span>
             </div>;
-          }) : cells.map((c, index12) => <Fragment key={index12}>
-            <div title={c.title} style={css("aspect-ratio:1/0.82;border-radius:6px;padding:4px 5px;display:flex;flex-direction:column;justify-content:space-between;background:" + String(c.bg) + ";color:" + String(c.fg) + ";outline:" + String(c.ring))}>
-              <span style={css("font-size:10px;opacity:0.8;line-height:1")}>{c.n}</span>
-              <span style={css("font-size:12.5px;font-weight:650;font-family:'Geist Mono',monospace;text-align:right;line-height:1")}>{c.count}</span>
-            </div>
-          </Fragment>)}
+          })}
         </div>
         <div style={css("display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:11.5px;color:var(--muted)")}>
           <span >Fewer</span>
-          <span style={css("display:flex;gap:2px")}>{(liveHeatmap ? LIVE_HEAT_RAMP : legendCells).map((l, index13) => <Fragment key={index13}><span style={css("width:18px;height:10px;border-radius:2px;background:" + String(l.bg))}></span></Fragment>)}</span>
+          <span style={css("display:flex;gap:2px")}>{LIVE_HEAT_RAMP.map((l, index13) => <span key={index13} style={css("width:18px;height:10px;border-radius:2px;background:" + String(l.bg))}></span>)}</span>
           <span >More</span>
-          <span style={css("margin-left:auto;color:var(--ink2)")}>{liveHeatmap
-            ? (liveHeatmap.standouts.length ? `Ch ${liveHeatmap.standouts.join(', ')} stand${liveHeatmap.standouts.length === 1 ? 's' : ''} out` : 'No failures in this range')
-            : 'Ch 19, 33, 41 stand out'}</span>
+          <span style={css("margin-left:auto;color:var(--ink2)")}>{liveHeatmap.standouts.length ? `Ch ${liveHeatmap.standouts.join(', ')} stand${liveHeatmap.standouts.length === 1 ? 's' : ''} out` : 'No failures in this range'}</span>
         </div>
-        {liveChannelFailures && liveChannelFailures.totals.unknown_criteria > 0 && <span style={css("font-size:11.5px;color:var(--muted)")}>{liveChannelFailures.totals.unknown_criteria.toLocaleString('en-US')} observations with unknown limits not counted.</span>}
-        {liveChannelFailures?.incomplete && <span style={css("font-size:11.5px;color:var(--warn-fg)")}>Run cap reached; results are incomplete.</span>}
+        {liveChannelFailures.totals.unknown_criteria > 0 && <span style={css("font-size:11.5px;color:var(--muted)")}>{liveChannelFailures.totals.unknown_criteria.toLocaleString('en-US')} observations with unknown limits not counted.</span>}
+        {liveChannelFailures.incomplete && <span style={css("font-size:11.5px;color:var(--warn-fg)")}>Run cap reached; results are incomplete.</span>}
+        </> : <PanelStatus state={loadStatus(channelFailures)} onRetry={() => setChannelFailuresRefresh(value => value + 1)} />}
       </div>
     </section>
 
-    <RecentActivity data={runs} live={recentFinishedUnits.kind === 'connected' ? recentFinishedUnits.data : null} />
+    <RecentActivity state={recentFinishedUnits} />
 
-    <footer style={css("font-size:12px;color:var(--muted);line-height:1.55;max-width:900px")}>{recentFinishedUnits.kind === 'connected' ? 'Panels marked Live use the connected test database; remaining examples are synthetic. Manufacturing disposition is not established.' : 'Entirely synthetic demonstration. Metric definitions and manufacturing disposition require review before production use.'}</footer>
+    <footer style={css("font-size:12px;color:var(--muted);line-height:1.55;max-width:900px")}>All data comes from the connected read-only test database. Manufacturing disposition is not established.</footer>
+    </>}
 
 </>);
 }

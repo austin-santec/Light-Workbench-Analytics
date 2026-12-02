@@ -824,7 +824,7 @@ page.on('requestfailed', request => {
   if (!expectedUnmountCancellation) errors.push(`Request failed: ${request.url()} ${request.failure()?.errorText}`);
 });
 const check = label => { checks.push(label); console.log(`PASS ${label}`); };
-// Overview opens on Last 30 days; the value checks below use the accepted Today demo values, so switch after asserting the default.
+// Overview opens on Last 30 days; many value checks below use Today, so switch after asserting the default.
 const overviewPeriod = target => target.getByLabel('Period filter', { exact: true });
 const waitForSelectValue = async (locator, value) => {
   for (let attempt = 0; attempt < 100 && await locator.inputValue() !== value; attempt += 1) await new Promise(resolve => setTimeout(resolve, 50));
@@ -854,8 +854,9 @@ const overviewPurposeState = async (target, name) => {
 const visit = async (route, { today = true } = {}) => {
   await page.goto(`${base}/#${route}`);
   await page.locator('h1').waitFor();
-  if (route === '/' && today) await overviewFromDefaultToToday(page);
-  if (route === '/' && !today) await waitForSelectValue(overviewPeriod(page), 'month');
+  // Without a live connection the pages show a failure message and no filters.
+  if (route === '/' && runActivityMode === 'connected' && today) await overviewFromDefaultToToday(page);
+  if (route === '/' && runActivityMode === 'connected' && !today) await waitForSelectValue(overviewPeriod(page), 'month');
   if (route === '/queries' && runActivityMode === 'connected') await page.getByText('Live · test database', { exact: true }).first().waitFor();
 };
 const assertText = async (locator, text) => assert.ok((await locator.innerText()).includes(text), `Expected ${text}`);
@@ -884,176 +885,85 @@ function contrast(first, second) {
   return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
 }
 
-try {
-  await visit('/');
-  await assertText(page.getByRole('heading', { level: 1 }), 'Production overview');
-  await assertText(page.getByRole('region', { name: 'Key metrics' }), '1,008');
-  assert.ok((await page.locator('body').innerText()).includes('Development · Demo data + live test-database panels'));
-  assert.equal(await page.getByRole('button', { name: 'Refresh', exact: true }).getAttribute('title'), 'Preview — unavailable in this frontend milestone');
-  check('Overview renders synthetic summary');
+// Owner decision 2026-12-02: the app never shows synthetic data. Without live data every page says why.
+const SYNTHETIC_MARKERS = ['DEMO-', 'Demo', 'demo', 'synthetic', 'Synthetic', '1,008', 'Nov 5, 2026', 'OSX-150 · SM · 48 channels'];
+const assertNoSynthetic = async (target, where) => {
+  const text = await target.locator('body').innerText();
+  for (const marker of SYNTHETIC_MARKERS) assert.ok(!text.includes(marker), `${where} shows synthetic marker ${marker}`);
+};
+const SCREENS = [
+  { route: '/', heading: 'Production overview', what: 'the overview' },
+  { route: '/failures', heading: 'Failures & replacements', what: 'failures and replacements' },
+  { route: '/unit', heading: 'Unit lookup', what: 'unit lookup' },
+  { route: '/queries', heading: 'Query console', what: 'the query console' },
+];
+const REPORTING_OFF = 'Live reporting is off in the backend. Start it with the reporting settings to see test-database data.';
+const BACKEND_DOWN = 'Backend not reachable on 127.0.0.1:8000. Start it from backend/ with python -m app, then retry.';
+const isBackendRequest = url => url.pathname.startsWith('/api/');
+const unavailable = target => target.getByRole('alert', { name: 'Live data status' });
+const liveCard = page.getByRole('region', { name: 'Run activity' });
+const replacementPanel = page.getByRole('region', { name: 'Replacement activity' });
+const recommendationPanel = page.getByRole('region', { name: 'Recommendation usage' });
 
-  const liveCard = page.getByRole('region', { name: 'Run activity' });
-  await liveCard.getByText('Live data is off. Start the backend with reporting settings to see test-database numbers.').first().waitFor();
-  assert.equal(await liveCard.getByText('Live data is off. Start the backend with reporting settings to see test-database numbers.').count(), 2);
+try {
+  for (const screen of SCREENS) {
+    await visit(screen.route);
+    await assertText(page.getByRole('heading', { level: 1 }), screen.heading);
+    await unavailable(page).getByText(`No data for ${screen.what}`, { exact: true }).waitFor();
+    await unavailable(page).getByText(REPORTING_OFF, { exact: true }).waitFor();
+    await unavailable(page).getByRole('button', { name: 'Retry' }).waitFor();
+    assert.equal(await page.getByRole('region', { name: 'Key metrics' }).count(), 0);
+    assert.equal(await page.getByLabel('Period filter', { exact: true }).count(), 0);
+    await assertNoSynthetic(page, screen.route);
+  }
+  assert.ok((await page.locator('body').innerText()).includes('Development · Read-only test database'));
+  assert.equal(filterOptionsRequests.at(-1).searchParams.getAll('purpose').join(','), 'production');
+  assert.ok(unitSearchRequests.length > 0);
+  await visit('/unit');
+  assert.equal(await page.getByRole('navigation', { name: 'Example units' }).count(), 0);
+  check('Reporting off: every page says live reporting is off, offers Retry, and shows no synthetic data');
+
+  const downPage = await browser.newPage({ viewport: { width: 900, height: 800 } });
+  const refuse = route => route.abort('connectionrefused');
+  await downPage.route(isBackendRequest, refuse);
+  try {
+    for (const screen of SCREENS) {
+      await downPage.goto(`${base}/#${screen.route}`, { waitUntil: 'domcontentloaded' });
+      await unavailable(downPage).getByText(BACKEND_DOWN, { exact: true }).waitFor();
+      await assertNoSynthetic(downPage, `backend down ${screen.route}`);
+    }
+    // Retry asks again: once the backend answers (here with reporting off) the message follows it.
+    await downPage.unroute(isBackendRequest, refuse);
+    await downPage.route(isBackendRequest, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data_source: 'not_connected' }) }));
+    await unavailable(downPage).getByRole('button', { name: 'Retry' }).click();
+    await unavailable(downPage).getByText(REPORTING_OFF, { exact: true }).waitFor();
+    check('Backend down: every page says the backend is not reachable, and Retry asks again');
+  } finally { await downPage.close(); }
+
+  const databaseFailurePage = await browser.newPage({ viewport: { width: 900, height: 800 } });
+  await databaseFailurePage.route(isBackendRequest, route => route.fulfill({
+    status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'query_timeout' }),
+  }));
+  try {
+    for (const route of ['/', '/failures']) {
+      await databaseFailurePage.goto(`${base}/#${route}`, { waitUntil: 'domcontentloaded' });
+      await unavailable(databaseFailurePage).getByText('The test database check failed (query_timeout). Check the database connection, then retry.', { exact: true }).waitFor();
+      await assertNoSynthetic(databaseFailurePage, `database failure ${route}`);
+    }
+    check('Database failure: the page names the sanitized error code and shows no synthetic data');
+  } finally { await databaseFailurePage.close(); }
+  await visit('/');
+
+  runActivityMode = 'connected';
+  await page.reload();
+  await page.locator('h1').waitFor();
+  await overviewFromDefaultToToday(page);
   const firstLiveRequest = runActivityRequests.find(url => url.searchParams.get('purpose') === 'production');
   assert.ok(firstLiveRequest);
   const startedFrom = new Date(firstLiveRequest.searchParams.get('started_from'));
   const startedBefore = new Date(firstLiveRequest.searchParams.get('started_before'));
   assert.equal(startedBefore.getTime() - startedFrom.getTime(), 30 * 24 * 60 * 60 * 1000);
   assert.equal(startedBefore.toISOString().slice(11), '00:00:00.000Z');
-  assert.equal(firstLiveRequest.searchParams.get('purpose'), 'production');
-  assert.equal(channelActivityRequests.at(-1).searchParams.getAll('purpose').join(','), 'production');
-  assert.equal(failureRateRequests.at(-1).searchParams.getAll('purpose').join(','), 'production');
-  assert.equal(unitStatusRequests.at(-1).searchParams.get('period'), 'today');
-  await page.getByRole('region', { name: 'Key metrics' }).getByText('Demo', { exact: true }).first().waitFor();
-  assert.equal(await page.getByRole('region', { name: 'Key metrics' }).getByText('Demo', { exact: true }).count(), 6);
-  await assertText(page.locator('body'), 'Thursday, November 5, 2026');
-  await assertText(page.locator('body'), 'Demo snapshot · Nov 5, 2026');
-  await kpiTile('First-pass yield').getByText('Demo', { exact: true }).waitFor();
-  const demoUnitOutcomes = unitOutcomesPanel();
-  await assertText(demoUnitOutcomes, '24 units finished today');
-  await demoUnitOutcomes.getByText('Passed first time', { exact: true }).waitFor();
-  await demoUnitOutcomes.getByText('Passed after replacement', { exact: true }).waitFor();
-  await demoUnitOutcomes.getByText('Unrecoverable', { exact: true }).waitFor();
-  assert.equal(await demoUnitOutcomes.getByText('Live · test database', { exact: true }).count(), 0);
-  assert.equal(await demoUnitOutcomes.getByText('Demo', { exact: true }).count(), 0);
-  await page.getByText('First-pass channels over the fail limit at either wavelength, last 20 workdays.').waitFor();
-  const demoChannelFailures = channelFailuresPanel();
-  await assertText(demoChannelFailures, '48-channel units, first pass, last 30 days.');
-  await assertText(demoChannelFailures, 'Ch 19, 33, 41 stand out');
-  assert.equal(await demoChannelFailures.getByText('Live · test database', { exact: true }).count(), 0);
-  assert.equal(await demoChannelFailures.locator('[title^="Logical channel 19: 96 first-pass failures"]').count(), 1);
-  assert.equal(channelFailuresRequests.at(-1).searchParams.get('period'), 'today');
-  const demoStations = stationPanel();
-  await assertText(demoStations, 'Time is per channel so 24, 36 and 48-channel units compare fairly.');
-  await assertText(demoStations, 'Station 2 fails 0.5 pts above the line average');
-  assert.equal(await demoStations.getByText('Live · test database', { exact: true }).count(), 0);
-  assert.equal(stationSummaryRequests.at(-1).searchParams.getAll('purpose').join(','), 'production');
-  assert.equal(stationSummaryRequests.at(-1).searchParams.get('period'), 'today');
-  const demoUnitTestTime = unitTestTimePanel();
-  await assertText(demoUnitTestTime, 'OSX-150 · SM · 48 channels · 412 units, last 30 days');
-  assert.equal(await demoUnitTestTime.getByText('Live · test database', { exact: true }).count(), 0);
-  assert.equal(await demoUnitTestTime.getByRole('button', { name: 'All', exact: true }).count(), 0);
-  assert.ok(unitTestTimeRequests.some(url => url.searchParams.get('period') === 'today' && url.searchParams.getAll('purpose').join(',') === 'production'));
-  await page.getByRole('heading', { name: 'Insertion-loss test time by configuration', exact: true }).waitFor();
-  const demoRecent = page.getByRole('table', { name: 'Recently finished units' });
-  await demoRecent.getByRole('link', { name: /^DEMO-/ }).first().waitFor();
-  assert.ok(await demoRecent.locator('tbody tr').count() > 0);
-  assert.equal(await page.getByRole('status').filter({ hasText: 'synthetic units' }).count(), 1);
-  assert.equal(await page.getByText('Detailed fixture: DEMO-18793.', { exact: false }).count(), 1);
-  assert.ok(recentFinishedRequests.some(url => url.searchParams.get('period') === 'today' && url.searchParams.getAll('purpose').join(',') === 'production'));
-  check('Live cards, Unit outcomes, channel heatmap and stations keep the unchanged demo path when not connected');
-
-  await visit('/failures');
-  const replacementPanel = page.getByRole('region', { name: 'Replacement activity' });
-  await replacementPanel.getByText('Live data is off. Start the backend with reporting settings to see test-database numbers.').waitFor();
-  await replacementPanel.getByText('Live · test database', { exact: true }).waitFor();
-  assert.equal(replacementActivityRequests.at(-1).searchParams.has('switch_model'), false);
-  const recommendationPanel = page.getByRole('region', { name: 'Recommendation usage' });
-  await recommendationPanel.getByText('From vw_ReplacementRecommendationUsage: recommended swaps that were recorded as replacements.').waitFor();
-  await recommendationPanel.getByText('2,036', { exact: true }).waitFor();
-  await recommendationPanel.getByText('Used as recommended', { exact: true }).waitFor();
-  assert.equal(await recommendationPanel.getByText('Live · test database', { exact: true }).count(), 0);
-  const demoFailureHistogram = failureHistogramPanel();
-  await demoFailureHistogram.getByText('More failures than usable extras (4)', { exact: true }).waitFor();
-  await demoFailureHistogram.getByText('failed channels in one unit, first pass', { exact: true }).waitFor();
-  assert.equal(await demoFailureHistogram.getByText('Live · test database', { exact: true }).count(), 0);
-  const demoFailureReasons = failureReasonsPanel();
-  await demoFailureReasons.getByRole('heading', { name: 'Why units were unrecoverable', exact: true }).waitFor();
-  await demoFailureReasons.getByText("27 units, from each run's latest replacement analysis.", { exact: true }).waitFor();
-  assert.equal(await demoFailureReasons.locator('code').count(), 3);
-  assert.equal(await demoFailureReasons.getByText('Live · test database', { exact: true }).count(), 0);
-  const demoWeeklyOutcomes = weeklyOutcomesPanel();
-  await demoWeeklyOutcomes.getByText('Passed first time', { exact: true }).waitFor();
-  assert.equal(await demoWeeklyOutcomes.getByText('Passed, no replacement', { exact: true }).count(), 0);
-  assert.equal(await demoWeeklyOutcomes.getByRole('button', { name: 'Refresh unit outcomes' }).count(), 0);
-  assert.equal(unitOutcomesWeeklyRequests.at(-1).searchParams.getAll('purpose').join(','), 'production');
-  assert.equal(unitOutcomesWeeklyRequests.at(-1).searchParams.has('period'), false);
-  await demoFailureHistogram.getByRole('button', { name: '24 ch', exact: true }).click();
-  assert.ok((await demoFailureHistogram.getByRole('img').getAttribute('aria-label')).includes('24-channel'));
-  const demoConcentration = page.getByRole('region', { name: 'Failure concentration' });
-  await demoConcentration.getByText('Extra port 50 fails as a replacement candidate 31% of the time, about 3× the other extras.', { exact: true }).waitFor();
-  assert.equal(await demoConcentration.getByText('Live · test database', { exact: true }).count(), 0);
-  assert.equal(failureConcentrationRequests.at(-1).searchParams.get('period'), 'last_30_days');
-  assert.equal(failureConcentrationRequests.at(-1).searchParams.getAll('purpose').join(','), 'production');
-  check('Replacement activity is honestly off; recommendation usage, failure histogram, and concentration keep the unchanged demo path');
-  await visit('/queries');
-  await page.getByText('Synthetic query design preview. Schema and SQL are illustrative. No SQL is executed or sent to a server.').waitFor();
-  await page.getByRole('button', { name: 'Chart', exact: true }).click();
-  await page.locator('.recharts-surface').waitFor();
-  assert.ok(await page.getByRole('button', { name: 'Run Ctrl ↵', exact: true }).isDisabled());
-  assert.ok((await page.locator('body').textContent()).includes('Illustrative schema · dbo'));
-  check('Query console keeps the existing demo when reporting is not connected');
-  await visit('/');
-
-  const downPage = await browser.newPage({ viewport: { width: 900, height: 800 } });
-  await downPage.route('**/api/v1/reporting/run-activity?*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/test-time-by-configuration?*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/channel-activity?*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/failure-rate?*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/replacement-activity*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/unit-status?*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/unit-test-time?*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/recent-finished-units?*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/failure-wavelengths?*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/unit-outcomes-weekly?*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/recommendation-usage?*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/channel-failures?*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/failure-concentration?*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/failure-kpis?*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/station-summary*', route => route.abort('connectionrefused'));
-  await downPage.route('**/api/v1/reporting/filter-options?*', route => route.abort('connectionrefused'));
-  try {
-    await downPage.goto(`${base}/#/`, { waitUntil: 'domcontentloaded' });
-    await downPage.getByRole('region', { name: 'Run activity' }).getByText('Backend not reachable on 127.0.0.1:8000').first().waitFor();
-    await assertText(unitTestTimePanel(downPage), 'OSX-150 · SM · 48 channels · 412 units, last 30 days');
-    await downPage.getByRole('img', { name: 'Failed channels by wavelength: 1550 nm only 58 percent, 1310 nm only 27 percent, both 15 percent', exact: true }).waitFor();
-    assert.equal(await downPage.locator('#failure-wavelengths').count(), 0);
-    check('Live card backend-down state');
-    await downPage.goto(`${base}/#/failures`, { waitUntil: 'domcontentloaded' });
-    await downPage.getByRole('region', { name: 'Replacement activity' }).getByText('Backend not reachable on 127.0.0.1:8000').waitFor();
-    await downPage.getByText('More failures than usable extras (4)', { exact: true }).waitFor();
-    await downPage.getByRole('region', { name: 'Key metrics' }).getByText('838', { exact: true }).waitFor();
-    assert.equal(await downPage.getByRole('region', { name: 'Key metrics' }).getByText('Demo', { exact: true }).count(), 5);
-    await downPage.getByText('Last 30 days · Oct 7 to Nov 5, 2026', { exact: true }).waitFor();
-    await downPage.getByText('failed channels in one unit, first pass', { exact: true }).waitFor();
-    await failureReasonsPanel(downPage).getByText("27 units, from each run's latest replacement analysis.", { exact: true }).waitFor();
-    await weeklyOutcomesPanel(downPage).getByText('Passed first time', { exact: true }).waitFor();
-    await downPage.getByText('Extra port 50 fails as a replacement candidate 31% of the time, about 3× the other extras.', { exact: true }).waitFor();
-    check('Replacement activity and failure concentration backend-down states');
-  } finally { await downPage.close(); }
-
-  const databaseFailurePage = await browser.newPage({ viewport: { width: 900, height: 800 } });
-  await databaseFailurePage.route('**/api/v1/reporting/replacement-activity*', route => route.fulfill({
-    status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'query_timeout' }),
-  }));
-  await databaseFailurePage.route('**/api/v1/reporting/failure-concentration?*', route => route.fulfill({
-    status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'query_timeout' }),
-  }));
-  await databaseFailurePage.route('**/api/v1/reporting/unit-test-time?*', route => route.fulfill({
-    status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'query_timeout' }),
-  }));
-  await databaseFailurePage.route('**/api/v1/reporting/recent-finished-units?*', route => route.fulfill({
-    status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'query_timeout' }),
-  }));
-  await databaseFailurePage.route('**/api/v1/reporting/unit-outcomes-weekly?*', route => route.fulfill({
-    status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'query_timeout' }),
-  }));
-  try {
-    await databaseFailurePage.goto(`${base}/#/`, { waitUntil: 'domcontentloaded' });
-    await assertText(unitTestTimePanel(databaseFailurePage), 'OSX-150 · SM · 48 channels · 412 units, last 30 days');
-    await databaseFailurePage.goto(`${base}/#/failures`, { waitUntil: 'domcontentloaded' });
-    await databaseFailurePage.getByRole('region', { name: 'Replacement activity' }).getByText('Database check failed').waitFor();
-    await databaseFailurePage.getByText('query_timeout', { exact: true }).waitFor();
-    await databaseFailurePage.getByText('Extra port 50 fails as a replacement candidate 31% of the time, about 3× the other extras.', { exact: true }).waitFor();
-    await weeklyOutcomesPanel(databaseFailurePage).getByText('Passed first time', { exact: true }).waitFor();
-    check('Replacement activity sanitized database-failure state; failure concentration keeps demo fallback');
-  } finally { await databaseFailurePage.close(); }
-
-  runActivityMode = 'connected';
-  await page.reload();
-  await page.locator('h1').waitFor();
-  await overviewFromDefaultToToday(page);
   await page.getByText('Sunday, November 22, 2026', { exact: true }).waitFor();
   await page.getByText('Test database · read 11:30 PM Pacific', { exact: true }).waitFor();
   await liveCard.getByRole('button', { name: 'Refresh live data' }).click();
@@ -1109,7 +1019,7 @@ try {
   unitTestTimeMode = 'values';
   await setOverviewRange(page, 'today');
   await averageKpi.getByText('55m 00s', { exact: true }).waitFor();
-  check('Connected header and finished-unit KPIs cover Pacific rollover, missing duration, singular, Small Sample, No Data, incomplete, and Demo yield');
+  check('Connected header and finished-unit KPIs cover Pacific rollover, missing duration, singular, Small Sample, No Data, incomplete, and the zero-unit yield');
   const liveUnitTestTime = unitTestTimePanel();
   await liveUnitTestTime.getByText('Live · test database', { exact: true }).waitFor();
   await liveUnitTestTime.getByText('4 finished units, today · Small Sample', { exact: true }).waitFor();
@@ -1197,7 +1107,7 @@ try {
   await assertText(passingRow, '44.4%');
   assert.ok(unitStatusRequests.length > unitStatusRequestsBeforeRange);
   assert.equal(unitStatusRequests.at(-1).searchParams.get('period'), 'this_week');
-  check('Overview Unit outcomes covers connected counts, shares, note, wavelength demo, zero, incomplete, and range refresh');
+  check('Overview Unit outcomes covers connected counts, shares, note, zero, incomplete, and range refresh');
   const liveChannelFailures = channelFailuresPanel();
   await liveChannelFailures.getByText('Live · test database', { exact: true }).waitFor();
   await assertText(liveChannelFailures, "First observation per run-channel, strict > each run's saved limit · 4 runs this week.");
@@ -1313,7 +1223,7 @@ try {
   await assertText(page.getByText('First observation per run-channel; retest runs have their own first observations.'), 'Pacific dates');
   assert.equal(failureRateRequests.at(-1).searchParams.getAll('purpose').join(','), 'production');
   await assertText(page.getByText('Thirty complete local dates plus today in Pacific time; today is partial.'), 'Pacific time');
-  check('Synthetic connected channel activity and Q02 tile/chart, null gaps, criteria note, labels, and refresh');
+  check('Connected channel activity and Q02 tile/chart, null gaps, criteria note, labels, and refresh');
 
   await visit('/failures');
   const liveWeeklyOutcomes = weeklyOutcomesPanel();
@@ -1362,7 +1272,7 @@ try {
   unitOutcomesWeeklyMode = 'values';
   await liveWeeklyOutcomes.getByRole('button', { name: 'Refresh unit outcomes' }).click();
   await liveWeeklyOutcomes.getByText('6', { exact: true }).first().waitFor();
-  check('Weekly unit outcomes covers demo fallback, connected geometry and labels, aria totals and singular wording, exclusions, incomplete, empty, refresh, and range independence');
+  check('Weekly unit outcomes covers connected geometry and labels, aria totals and singular wording, exclusions, incomplete, empty, refresh, and range independence');
   const concentrationPanel = page.getByRole('region', { name: 'Failure concentration' });
   await concentrationPanel.getByText('Failed first observations, today · 15 of 110 failed.', { exact: true }).waitFor();
   await concentrationPanel.getByText('Live · test database', { exact: true }).waitFor();
@@ -1519,7 +1429,7 @@ try {
   unitStatusMode = 'values';
   await page.getByRole('button', { name: 'Refresh unit status' }).click();
   await liveFailureReasons.getByText("3 currently failing units today, by each unit's latest saved analysis.", { exact: true }).waitFor();
-  check('Failing-unit reasons cover demo fallback, live groups and codes, hidden zero groups, shares, relative bars, notes, singular, empty, and range changes');
+  check('Failing-unit reasons cover live groups and codes, hidden zero groups, shares, relative bars, notes, singular, empty, and range changes');
   await recommendationPanel.getByText('Linked to a replacement', { exact: true }).waitFor();
   await assertText(recommendationPanel, 'Saved recommendations from analyses in Today · replacement links recorded through now.');
   await assertText(recommendationPanel, '5');
@@ -1641,7 +1551,7 @@ try {
 
   const liveHistogramLabel = await page.getByRole('img', { name: /^Histogram of/ }).getAttribute('aria-label');
   assert.equal(await page.getByRole('heading', { name: 'Insertion-loss test time by configuration', exact: true }).count(), 0);
-  check('Connected unit-time panel hides the redundant demo configuration table');
+  check('Overview has no separate configuration table');
   assert.equal(await page.getByRole('img', { name: /^Live daily first-observation/ }).locator('path').last().getAttribute('d'), productionFailureTrend);
   await overviewPeriod(page).focus();
   await assertFocusRing(overviewPeriod(page));
@@ -1741,22 +1651,6 @@ try {
   await wavelengths.getByRole('img', { name: /^MM 850\/1300 nm/ }).waitFor();
   check('Live wavelength strip shows real pairs, longer-first segments, range changes, unknown, incomplete, and empty states');
 
-  // The following Unit lookup checks start from the demo detail fixture the demo table used to link to.
-  await visit('/unit?serial=DEMO-18793');
-  await page.getByRole('heading', { name: 'DEMO-18793', exact: true }).waitFor();
-
-  await page.getByRole('button', { name: '1310 nm', exact: true }).click();
-  assert.equal(await page.getByRole('button', { name: '1310 nm', exact: true }).getAttribute('aria-pressed'), 'true');
-  await page.getByRole('searchbox', { name: 'Look up a unit' }).fill('NO-FIXTURE');
-  await page.getByRole('heading', { name: 'No unit fixture found' }).waitFor();
-  await page.getByRole('button', { name: 'Load example unit' }).click();
-  await page.getByRole('heading', { name: 'DEMO-18793', exact: true }).waitFor();
-  await assertFocus(page.getByRole('searchbox', { name: 'Look up a unit' }));
-  await page.getByRole('searchbox', { name: 'Look up a unit' }).fill('  demo-sw-001  ');
-  await page.getByRole('heading', { name: 'DEMO-18793', exact: true }).waitFor();
-  await assertText(page.getByRole('status').filter({ hasText: 'Live reporting is off' }), 'showing the synthetic demo unit');
-  assert.ok(unitSearchRequests.some(url => url.searchParams.get('q') === 'DEMO-18793'));
-  check('Unit demo fallback, wavelength control, lookup empty state, and example recovery');
   {
     const previousRunActivityMode = runActivityMode;
     runActivityMode = 'connected';
@@ -1872,7 +1766,7 @@ try {
   const unitLink = page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Unit lookup' });
   await unitLink.focus();
   await page.keyboard.press('Enter');
-  await page.getByRole('heading', { name: 'DEMO-18793', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Unit lookup', exact: true }).waitFor();
   await assertFocus(page.locator('main'));
   await page.goBack();
   await page.getByRole('heading', { name: 'Failures & replacements', exact: true }).waitFor();
@@ -1997,7 +1891,7 @@ try {
         await page.screenshot({ path: `${output}/${theme}-${width}-${route.slice(1) || 'overview'}.png`, fullPage: true });
         const control = route === '/' ? page.getByRole('button', { name: /^Run purpose: / })
           : route === '/failures' ? page.getByRole('group', { name: 'Channel count' }).getByRole('button', { name: 'All', exact: true })
-          : route === '/unit' ? page.getByRole('searchbox', { name: 'Look up a unit' })
+          : route === '/unit' ? unavailable(page).getByRole('button', { name: 'Retry' })
           : page.getByRole('searchbox', { name: 'Search queries' });
         await page.keyboard.press('Tab');
         await page.keyboard.press('Enter'); // Skip link focuses the common page frame.
@@ -2012,9 +1906,7 @@ try {
           await page.keyboard.press('Space');
           assert.equal(await control.getAttribute('aria-pressed'), 'true');
         } else if (route === '/unit') {
-          await page.keyboard.press('ControlOrMeta+A');
-          await page.keyboard.type('demo-sw-001');
-          await page.getByRole('heading', { name: 'DEMO-18793', exact: true }).waitFor();
+          await unavailable(page).getByText(REPORTING_OFF, { exact: true }).waitFor();
         } else {
           await page.keyboard.type('does-not-exist');
           await assertText(page.getByRole('status'), 'No query titles match');
@@ -2031,11 +1923,11 @@ try {
   await page.locator('.recharts-surface').waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
   await page.screenshot({ path: `${output}/light-390-query-chart.png`, fullPage: true });
-  await visit('/unit?serial=DEMO-18804');
-  await page.getByRole('heading', { name: 'No unit fixture found' }).waitFor();
+  await visit('/unit?serial=AB-0001');
+  await unavailable(page).getByText('No data for unit lookup', { exact: true }).waitFor();
   await visit('/unknown');
   await page.getByRole('heading', { name: 'Page not found' }).waitFor();
-  check('Narrow query chart, unsupported unit deep link, and unknown route');
+  check('Narrow query chart, unit deep link without a live connection, and unknown route');
 
   {
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -2140,7 +2032,7 @@ try {
   });
   try {
     await recoveryPage.goto(`${base}/#/unit`, { waitUntil: 'domcontentloaded' });
-    await recoveryPage.getByRole('status').filter({ hasText: 'Loading demo screen' }).waitFor();
+    await recoveryPage.getByRole('status').filter({ hasText: 'Loading…' }).waitFor();
     assert.ok(await recoveryPage.getByRole('navigation', { name: 'Main', exact: true }).isVisible());
     assert.ok(intercepted);
     simulateFailure = true;
@@ -2149,7 +2041,7 @@ try {
     await recoveryPage.unrouteAll({ behavior: 'wait' });
     await recoveryPage.route('**/api/v1/units/search?*', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data_source: 'not_connected' }) }));
     await recoveryPage.getByRole('button', { name: 'Reload screen' }).click();
-    await recoveryPage.getByRole('heading', { name: 'DEMO-18793', exact: true }).waitFor();
+    await unavailable(recoveryPage).getByText(REPORTING_OFF, { exact: true }).waitFor();
     check('Delayed route shows loading state; simulated import failure shows recovery UI and reload succeeds');
   } finally { releaseImport(); await recoveryPage.close(); }
 

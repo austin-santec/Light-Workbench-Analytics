@@ -7,7 +7,7 @@ export class ScreenErrorBoundary extends Component<{ children: ReactNode }, { fa
   render() {
     if (this.state.failed) return <section role="alert" className="empty-state">
       <h1>Unable to load this screen</h1>
-      <p>Reload to try again. The demonstration does not require a database connection.</p>
+      <p>Reload to try again.</p>
       <Button onClick={() => location.reload()}>Reload screen</Button>
     </section>;
     return this.props.children;

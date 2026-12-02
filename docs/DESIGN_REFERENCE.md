@@ -43,6 +43,7 @@ The sample's green/amber semantic status tones and orange heatmap ramp remain; o
 
 ## Deliberate differences
 
+- **No synthetic data (owner decision 2026-12-02).** The app shows only live test-database data. When a page cannot load it (reporting off, backend unreachable, sanitized database error), the page keeps its header and shows one warning-tone **No data for …** box with the reason and a Retry button instead of its content; a panel whose own request fails shows a compact status block in place of its chart or table. The reference's demo-only panels (Insertion-loss test time by configuration, the synthetic Unit lookup screen and Query console design, demo KPI deltas and example units in the sidebar) were removed. Statements below about demo values, fixtures or synthetic fallbacks describe history and no longer apply.
 - Workbench red/gray colors replace the sample's blue/cool-gray brand palette, as requested. Text labels now say Analytics.
 - Added a compact synthetic/offline banner, theme toggle, honest preview labels and empty/loading states. Unsupported actions stay visible but disabled. Removed the nonfunctional Custom date-range button.
 - Bundled fonts locally instead of calling Google Fonts; fixed SQL line breaks in TSX. SVG axes and text render through normal React.

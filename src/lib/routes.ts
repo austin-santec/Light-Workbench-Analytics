@@ -7,7 +7,6 @@ export const NAV_ITEMS: readonly { id: ScreenId; path: string; label: string }[]
   { id: 'queries', path: '/queries', label: 'Query console' },
 ];
 
-export function unitLink(serial: string): string { return `#/unit?serial=${encodeURIComponent(serial)}`; }
 export function liveUnitLink(unitId: number, runId?: number | null): string {
   const query = new URLSearchParams({ unit: String(unitId) });
   if (runId !== undefined && runId !== null) query.set('run', String(runId));
@@ -39,8 +38,4 @@ export function unitRouteFromHash(hash = location.hash): UnitHashRoute {
     runId: run.value,
     malformed: unit.malformed || run.malformed || (run.value !== null && unit.value === null),
   };
-}
-
-export function serialFromHash(): string {
-  return unitRouteFromHash().serial ?? 'DEMO-18793';
 }

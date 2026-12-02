@@ -34,7 +34,7 @@ export default function App() {
         event.preventDefault(); document.querySelector('main')?.focus();
       }}>Skip to content</a>
       <div className="demo-strip">
-        <span><strong>Development</strong> · Demo data + live test-database panels</span>
+        <span><strong>Development</strong> · Read-only test database</span>
         <span id="preview-help">Disabled controls are future-feature previews.</span>
         <Button variant="outline" size="sm" onClick={() => setDark(value => !value)} aria-pressed={dark}>
           {dark ? 'Light mode' : 'Dark mode'}
@@ -42,7 +42,7 @@ export default function App() {
       </div>
       <AppShell active={item?.id} route={route} title={item?.label ?? 'Page not found'} dark={dark}>
         <ScreenErrorBoundary key={route}>
-          {Screen ? <Suspense fallback={<p role="status">Loading demo screen…</p>}><Screen /></Suspense> : (
+          {Screen ? <Suspense fallback={<p role="status">Loading…</p>}><Screen /></Suspense> : (
             <section className="missing-screen"><h1>Page not found</h1><a href="#/">Return to overview</a></section>
           )}
         </ScreenErrorBoundary>
