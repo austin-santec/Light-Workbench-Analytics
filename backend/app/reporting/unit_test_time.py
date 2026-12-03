@@ -186,6 +186,7 @@ class FinishedUnitRecord:
     run_in_progress: bool = False
     status: UnitStatus | None = None
     failing_channel_count: int = 0
+    too_good_channels: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -395,6 +396,7 @@ def summarize_finished_unit_cohort(
             "run_in_progress": any(run.run_ended_at_utc is None for run in qualifying),
             "status": projection.status,
             "failing_channel_count": len(projection.failing_channels),
+            "too_good_channels": projection.too_good_channels,
         }
         if outcome is None:
             reason = (

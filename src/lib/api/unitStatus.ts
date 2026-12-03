@@ -40,6 +40,8 @@ export interface UnitStatusItem {
   failing_channels: UnitStatusFailingChannel[];
   latest_analysis: UnitStatusLatestAnalysis | null;
   review_reasons: string[];
+  /** Verify-warning only (owner decision 2026-12-03): never affects status. */
+  too_good_channels: number[];
 }
 
 export interface UnitStatusConnectedResponse {
@@ -102,12 +104,13 @@ function isFailingChannel(value: unknown): value is UnitStatusFailingChannel {
 }
 
 function isUnit(value: unknown): value is UnitStatusItem {
-  if (!isRecord(value) || !exactKeys(value, ['unit_id', 'main_board_serial', 'assignment_id', 'switch_serial', 'switch_model', 'context_run_id', 'channel_count', 'status', 'failing_channels', 'latest_analysis', 'review_reasons'])) return false;
+  if (!isRecord(value) || !exactKeys(value, ['unit_id', 'main_board_serial', 'assignment_id', 'switch_serial', 'switch_model', 'context_run_id', 'channel_count', 'status', 'failing_channels', 'latest_analysis', 'review_reasons', 'too_good_channels'])) return false;
   if (!positiveInteger(value.unit_id) || !positiveInteger(value.assignment_id) || !(value.context_run_id === null || positiveInteger(value.context_run_id)) || !(value.channel_count === null || positiveInteger(value.channel_count))) return false;
   if (![value.main_board_serial, value.switch_serial, value.switch_model].every(item => typeof item === 'string' && item.length > 0)) return false;
   if (typeof value.status !== 'string' || !UNIT_STATUSES.includes(value.status as UnitStatus)) return false;
   if (!Array.isArray(value.failing_channels) || !value.failing_channels.every(isFailingChannel)) return false;
   if (!(value.latest_analysis === null || isLatestAnalysis(value.latest_analysis))) return false;
+  if (!Array.isArray(value.too_good_channels) || !value.too_good_channels.every((channel, index, list) => positiveInteger(channel) && (index === 0 || (list[index - 1] as number) < channel) && (value.channel_count === null || channel <= (value.channel_count as number)))) return false;
   return Array.isArray(value.review_reasons) && value.review_reasons.every(reason => typeof reason === 'string' && reason.length > 0);
 }
 

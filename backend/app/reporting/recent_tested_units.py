@@ -41,6 +41,7 @@ class RecentTestedUnit:
     worst_il_db: Decimal | None
     worst_il_wavelength_nm: int | None
     worst_il_over_limit: bool | None
+    too_good_channels: int = 0
 
 
 @dataclass(frozen=True)
@@ -125,6 +126,7 @@ def summarize_recent_tested_units(
                 worst_il_over_limit=(
                     None if reported_worst is None else reported_worst[0] > record.fail_limit
                 ),
+                too_good_channels=len(record.too_good_channels),
             )
         )
     return RecentTestedUnitsMetrics(tuple(units), truncated, incomplete)

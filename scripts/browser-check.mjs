@@ -283,7 +283,7 @@ const unitStatusFixture = url => {
     unit_id: id, main_board_serial: `DEMO-STATUS-${id}`, assignment_id: id + 100,
     switch_serial: `DEMO-SW-${id}`, switch_model: 'OSX-150', context_run_id: id + 200,
     channel_count,
-    status, failing_channels: [], latest_analysis: null, review_reasons: [],
+    status, failing_channels: [], latest_analysis: null, review_reasons: [], too_good_channels: [],
   });
   const failing = (id, status, latest, channelCount, failingCount) => ({
     ...base(id, status, channelCount), latest_analysis: latest,
@@ -461,14 +461,14 @@ const recentTestedFixture = url => {
   const testedUnit = (unit_id, overrides) => ({
     unit_id, main_board_serial: `DEMO-LIVE-${unit_id}`, switch_model: 'OSX-150', wavelength_mode: 'SM', channel_count: 36, station_number: 99,
     last_activity_utc: '2026-11-22T19:49:00Z', latest_run_started_at_utc: '2026-11-22T19:15:00Z', latest_run_ended_at_utc: '2026-11-22T19:49:00Z',
-    run_in_progress: false, qualifying_run_count: 2, status: 'failing_recovery_available', finished_outcome: null, failing_channels: 1,
+    run_in_progress: false, qualifying_run_count: 2, status: 'failing_recovery_available', finished_outcome: null, failing_channels: 1, too_good_channels: 0,
     worst_il_db: '2.9000', worst_il_wavelength_nm: 1310, worst_il_over_limit: true, ...overrides,
   });
   const baseUnits = [
     testedUnit(711, { last_activity_utc: '2026-11-22T21:30:00Z', latest_run_started_at_utc: '2026-11-22T21:00:00Z', latest_run_ended_at_utc: null, run_in_progress: true, qualifying_run_count: 1, status: 'not_evaluated', failing_channels: 0, worst_il_db: null, worst_il_wavelength_nm: null, worst_il_over_limit: null }),
     testedUnit(712, {}),
     testedUnit(713, { switch_model: 'OSX-100', wavelength_mode: 'MM', station_number: 3, last_activity_utc: '2026-11-21T18:00:00Z', status: 'failing_no_measured_recovery', finished_outcome: 'unrecoverable', failing_channels: 2 }),
-    testedUnit(714, { last_activity_utc: '2026-11-20T18:00:00Z', status: 'passing', finished_outcome: 'passed', failing_channels: 0, worst_il_db: '1.2000', worst_il_over_limit: false }),
+    testedUnit(714, { last_activity_utc: '2026-11-20T18:00:00Z', status: 'passing', finished_outcome: 'passed', failing_channels: 0, too_good_channels: 3, worst_il_db: '1.2000', worst_il_over_limit: false }),
   ];
   const { start_utc, end_utc } = finished.period;
   return {
@@ -1667,7 +1667,7 @@ try {
   assert.equal(recentTestedRequests.at(-1).searchParams.getAll('purpose').join(','), 'production');
   assert.deepEqual(await testedTable.locator('tbody tr td:first-child').allTextContents(), ['DEMO-LIVE-711', 'DEMO-LIVE-712', 'DEMO-LIVE-713', 'DEMO-LIVE-714']);
   const testedText = await testedTable.locator('tbody').innerText();
-  for (const expected of ['In progress', 'Failing · recovery available', 'Unrecoverable · finished', 'Passed · finished', 'Yesterday 11:49', 'OSX-150 · SM · 36', 'St 99']) assert.ok(testedText.includes(expected), `tested table shows ${expected}`);
+  for (const expected of ['In progress', 'Failing · recovery available', 'Unrecoverable · finished', 'Passed · finished', '3 too good · verify', 'Yesterday 11:49', 'OSX-150 · SM · 36', 'St 99']) assert.ok(testedText.includes(expected), `tested table shows ${expected}`);
   assert.equal(await testedTable.getByRole('link', { name: 'DEMO-LIVE-712' }).getAttribute('href'), '#/unit?unit=712');
   assert.equal(await testedTable.locator('[title*="over saved limit"]').count(), 2);
   await page.getByLabel('Activity model').selectOption('OSX-100');

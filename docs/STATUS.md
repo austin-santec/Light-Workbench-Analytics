@@ -1,3 +1,9 @@
+# Too-good readings are a warning only
+
+Updated December 3, 2026. Owner decision 2026-12-03 (D16 amendment): a reading below the run's saved too-good limit no longer makes a unit review-required; it counts as non-failing and is kept as a verify-warning. Backend by Codex (brief `brief-too-good-is-warning`): `unit-status` rows gain `too_good_channels` (list) and `recent-tested-units` rows gain `too_good_channels` (count); every D16/D17 consumer follows; SQL unchanged. Frontend validators accept the fields and Recently tested shows "N too good · verify" beside the status.
+
+Verification: backend `pytest` (547), `ruff check`, `ruff format --check`, `pip check`; frontend typecheck, lint, build, `git diff --check`, `npm.cmd run test:browser` (43 checks, warning text covered) passed. Live after a backend restart: the unit tested today with 16 verified too-good channels is now passing, listed under Recently finished (Today) and as "Passed · finished · 16 too good · verify" under Recently tested; last-30-days unit status moved from 7 review-required / 6 passing to 0 / 12.
+
 # Local-network sharing
 
 Updated December 3, 2026. Owner decision 2026-12-03: coworkers on the local network may use the app, including the Query console, with no login. New `npm run share` builds the app and serves only `dist/` with Vite preview on port 4173 on all interfaces (`--strictPort`); `/api` is forwarded to the backend, which stays on loopback. Allowed host names are this PC's own name, read at start-up (nothing machine-specific is committed). The dev server, backend and other ports stay loopback-only. AGENTS.md and README record the rule, start command and firewall note.

@@ -169,7 +169,10 @@ function TestedTable({ response, onViewChange }: { response: RecentTestedUnitsCo
       ? <span title={`Started ${formatWhen(row.original.latest_run_started_at_utc, response.extracted_at_utc)}`}>In progress</span>
       : <span title={`Started ${formatWhen(row.original.latest_run_started_at_utc, response.extracted_at_utc)}`}>{formatWhen(row.original.latest_run_ended_at_utc, response.extracted_at_utc)}</span> },
     { accessorKey: 'qualifying_run_count', header: 'Runs' },
-    { id: 'status', accessorFn: row => testedStatus(row).label, header: 'Status', cell: ({ row }) => <Chip {...testedStatus(row.original)} /> },
+    { id: 'status', accessorFn: row => testedStatus(row).label, header: 'Status', cell: ({ row }) => <span style={css('display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap')}>
+      <Chip {...testedStatus(row.original)} />
+      {row.original.too_good_channels > 0 && <span style={css('font-size:11.5px;color:var(--warn-fg);white-space:nowrap')} title="Readings below the saved too-good limit. A verify reminder only; it does not affect the status.">{row.original.too_good_channels} too good · verify</span>}
+    </span> },
     { accessorKey: 'failing_channels', header: 'Failing', cell: ({ row }) => <span title="Channels failing now">{row.original.failing_channels}</span> },
     worstColumn<RecentTestedUnit>(),
   ], [response.extracted_at_utc]);

@@ -228,6 +228,7 @@ class UnitStatusProjection:
     failing_channels: tuple[FailingChannel, ...]
     latest_analysis: AnalysisSummary | None
     review_reasons: tuple[str, ...]
+    too_good_channels: tuple[int, ...] = ()
     wavelength_mode: str | None = None
     station_number: int | None = None
     operator: str | None = None
@@ -512,13 +513,14 @@ def project_unit_status(
         channel for channel in range(1, channel_count + 1) if channel not in selected_channels
     ]
     failing_channels: list[FailingChannel] = []
+    too_good_channels: list[int] = []
     if context.limits is not None:
         for item in effective_readings:
             classification = classify_losses(
                 item.wavelength_1_il_db, item.wavelength_2_il_db, context.limits
             )
             if classification == "too_good":
-                review.append(f"Logical channel {item.logical_channel} has a too-good reading.")
+                too_good_channels.append(int(item.logical_channel))
             elif classification == "unknown":
                 review.append(f"Logical channel {item.logical_channel} could not be classified.")
             elif classification == "fail":
@@ -557,6 +559,7 @@ def project_unit_status(
         failing_channels=tuple(sorted(failing_channels, key=lambda item: item.logical_channel)),
         latest_analysis=analysis,
         review_reasons=tuple(dict.fromkeys(review)),
+        too_good_channels=tuple(sorted(set(too_good_channels))),
         wavelength_mode=context.wavelength_mode,
         effective_readings=tuple(effective_readings),
         fail_limit=None if context.limits is None else context.limits["fail_above_db"],

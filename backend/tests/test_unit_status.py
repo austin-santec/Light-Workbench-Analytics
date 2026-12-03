@@ -27,10 +27,12 @@ from app.reporting.unit_status import (
     project_unit_status,
     read_unit_status,
 )
+from app.reporting.unit_test_time import finished_outcome
 from app.schemas import UnitStatusConnectedResponse
 
 EXTRACTED_AT = datetime(2026, 11, 13, 20, tzinfo=UTC)
 BASE_TIME = datetime(2026, 11, 10, 12, tzinfo=UTC)
+DEFAULT_LIMITS = object()
 
 
 def limits(**changes):
@@ -59,7 +61,7 @@ def run(
     channels=2,
     status="included",
     superseded=None,
-    run_limits=None,
+    run_limits=DEFAULT_LIMITS,
 ):
     return ProjectionRun(
         run_id,
@@ -69,7 +71,7 @@ def run(
         channels,
         status,
         superseded,
-        limits() if run_limits is None else run_limits,
+        limits() if run_limits is DEFAULT_LIMITS else run_limits,
     )
 
 
@@ -141,6 +143,33 @@ def test_each_status_and_strict_exact_limit():
     # A used recommendation is linkage, not an available recovery.
     used = LatestAnalysis(4, "recommendations_available", BASE_TIME + timedelta(minutes=5), 0)
     assert project(rows=failing, analysis=used).status == "failing_no_measured_recovery"
+
+
+def test_too_good_is_warning_only_and_preserves_other_status_inputs():
+    too_good = measurement(1, 1, 1, "0.4000")
+    passing = project(rows=(too_good, measurement(2, 1, 2, "1.0000")))
+    assert passing.status == "passing"
+    assert passing.too_good_channels == (1,)
+    assert passing.review_reasons == ()
+    assert finished_outcome(passing) == "passed"
+
+    failing = project(rows=(too_good, measurement(2, 1, 2, "2.6000")))
+    assert failing.status == "failing_needs_analysis"
+    assert failing.too_good_channels == (1,)
+
+    port_conflict = project(
+        rows=(too_good, measurement(2, 1, 2, "1.0000", port=1)),
+        mapping={1: 1, 2: 1},
+    )
+    assert port_conflict.status == "review_required"
+    assert port_conflict.too_good_channels == (1,)
+
+    unknown = project(
+        rows=(too_good, measurement(2, 1, 2, "1.0000")),
+        runs=(run(run_limits=None),),
+    )
+    assert unknown.status == "review_required"
+    assert unknown.too_good_channels == ()
 
 
 def test_projection_exposes_valid_context_channel_count_or_null():
@@ -353,8 +382,8 @@ class FakeRepository:
 def connected_metrics():
     item = project(
         rows=(
-            measurement(1, 1, 1, "2.6000"),
-            measurement(2, 1, 2, "1.0000"),
+            measurement(1, 1, 1, "0.4000"),
+            measurement(2, 1, 2, "2.6000"),
         ),
         analysis=LatestAnalysis(1, "fail_no_viable_recovery", BASE_TIME + timedelta(minutes=5)),
     )
@@ -395,6 +424,7 @@ def test_disabled_connected_and_sanitized_503_contracts(client, application):
     assert result.counts.failing_no_measured_recovery == 1
     assert result.units[0].main_board_serial == "DEMO-UNIT-020"
     assert result.units[0].channel_count == 2
+    assert result.units[0].too_good_channels == [1]
 
     failure = FakeRepository(error=ReportingError("query_timeout"))
     application.dependency_overrides[get_reporting_access] = lambda: ReportingAccess(

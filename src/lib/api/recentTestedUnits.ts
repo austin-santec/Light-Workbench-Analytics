@@ -21,6 +21,8 @@ export interface RecentTestedUnit {
   status: CurrentUnitStatus;
   finished_outcome: 'passed' | 'unrecoverable' | null;
   failing_channels: number;
+  /** Channels with a too-good reading: a verify-warning that never affects status. */
+  too_good_channels: number;
   worst_il_db: string | null;
   worst_il_wavelength_nm: number | null;
   worst_il_over_limit: boolean | null;
@@ -62,7 +64,7 @@ function isUnit(value: unknown): value is RecentTestedUnit {
   if (!isRecord(value) || !exactKeys(value, [
     'unit_id', 'main_board_serial', 'switch_model', 'wavelength_mode', 'channel_count', 'station_number',
     'last_activity_utc', 'latest_run_started_at_utc', 'latest_run_ended_at_utc', 'run_in_progress',
-    'qualifying_run_count', 'status', 'finished_outcome', 'failing_channels',
+    'qualifying_run_count', 'status', 'finished_outcome', 'failing_channels', 'too_good_channels',
     'worst_il_db', 'worst_il_wavelength_nm', 'worst_il_over_limit',
   ])) return false;
   const worstNull = value.worst_il_db === null && value.worst_il_wavelength_nm === null && value.worst_il_over_limit === null;
@@ -85,6 +87,7 @@ function isUnit(value: unknown): value is RecentTestedUnit {
     && UNIT_STATUSES.includes(value.status as CurrentUnitStatus)
     && finishedConsistent
     && nonnegativeInteger(value.failing_channels)
+    && nonnegativeInteger(value.too_good_channels)
     && (worstNull || worstKnown);
 }
 

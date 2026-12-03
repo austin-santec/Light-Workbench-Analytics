@@ -65,6 +65,7 @@ def record(
     in_progress=False,
     failing=0,
     readings=(),
+    too_good_channels=(),
 ):
     return FinishedUnitRecord(
         unit_id=unit_id,
@@ -89,6 +90,7 @@ def record(
         run_in_progress=in_progress,
         status=status,
         failing_channel_count=failing,
+        too_good_channels=tuple(too_good_channels),
     )
 
 
@@ -120,6 +122,7 @@ def test_ordering_ties_truncation_worst_il_and_failing_channels():
             outcome=None,
             failing=1,
             readings=(reading(1, "2.5000", "2.7500"),),
+            too_good_channels=(2, 4),
         )
         for index in range(1, RECENT_TESTED_UNIT_CAP + 2)
     )
@@ -135,6 +138,7 @@ def test_ordering_ties_truncation_worst_il_and_failing_channels():
     assert result.truncated is True and result.incomplete is True
     assert [item.unit_id for item in result.units[:2]] == [1, 2]
     assert result.units[0].failing_channels == 1
+    assert result.units[0].too_good_channels == 2
     assert result.units[0].worst_il_db == Decimal("2.7500")
     assert result.units[0].worst_il_wavelength_nm == 1550
     assert result.units[0].worst_il_over_limit is True
@@ -154,6 +158,7 @@ def test_latest_run_and_count_span_assignments_and_projection_fields_are_exposed
         failing_channels=(FailingChannel(2, 9, Decimal("3"), Decimal("1")),),
         latest_analysis=None,
         review_reasons=(),
+        too_good_channels=(3, 7),
         wavelength_mode="SM",
         effective_readings=(reading(),),
         fail_limit=Decimal("2.5000"),
@@ -200,6 +205,7 @@ def test_latest_run_and_count_span_assignments_and_projection_fields_are_exposed
     assert result.latest_run_ended_at_utc is None and result.run_in_progress is True
     assert result.status == "failing_needs_analysis"
     assert result.failing_channel_count == 1
+    assert result.too_good_channels == (3, 7)
 
 
 def test_existing_hashed_sql_is_unchanged_and_d16_cohort_is_reused():
@@ -244,6 +250,7 @@ def test_bad_rows_and_response_invariants_fail_closed():
         "status": "passing",
         "finished_outcome": "passed",
         "failing_channels": 0,
+        "too_good_channels": 0,
         "worst_il_db": None,
         "worst_il_wavelength_nm": None,
         "worst_il_over_limit": None,
@@ -305,6 +312,7 @@ def test_not_connected_connected_rejected_params_and_sanitized_503(client, appli
         response = connected.get(path, params={"period": "today"})
     assert response.status_code == 200
     assert response.json()["units"][0]["worst_il_db"] == "2.4000"
+    assert response.json()["units"][0]["too_good_channels"] == 0
     assert fake.calls[0][0].period == "today"
     for params in (
         {"period": "all_time"},

@@ -497,6 +497,8 @@ class UnitStatusLatestAnalysis(BaseModel):
 
 
 class UnitStatusItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     unit_id: int = Field(gt=0)
     main_board_serial: str
     assignment_id: int = Field(gt=0)
@@ -515,6 +517,19 @@ class UnitStatusItem(BaseModel):
     failing_channels: list[UnitStatusFailingChannel]
     latest_analysis: UnitStatusLatestAnalysis | None
     review_reasons: list[str]
+    too_good_channels: list[int]
+
+    @model_validator(mode="after")
+    def too_good_channels_are_sorted_unique_and_in_range(self) -> Self:
+        if self.too_good_channels != sorted(set(self.too_good_channels)):
+            raise ValueError("Too-good channels must be sorted and unique")
+        if any(channel < 1 for channel in self.too_good_channels):
+            raise ValueError("Too-good channels must be positive")
+        if self.channel_count is not None and any(
+            channel > self.channel_count for channel in self.too_good_channels
+        ):
+            raise ValueError("Too-good channels must not exceed the channel count")
+        return self
 
 
 class UnitStatusConnectedResponse(BaseModel):
@@ -661,6 +676,7 @@ class RecentTestedUnitResponse(BaseModel):
     ]
     finished_outcome: Literal["passed", "unrecoverable"] | None = None
     failing_channels: int = Field(ge=0)
+    too_good_channels: int = Field(ge=0)
     worst_il_db: Decimal | None = None
     worst_il_wavelength_nm: int | None = Field(default=None, gt=0)
     worst_il_over_limit: bool | None = None

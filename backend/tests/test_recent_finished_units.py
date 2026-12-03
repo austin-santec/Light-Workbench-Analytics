@@ -38,7 +38,15 @@ def reading(channel=1, first=Decimal("1.2500"), second=Decimal("2.7500")):
     )
 
 
-def record(unit_id, *, outcome="passed", finished=None, total=600_000, readings=()):
+def record(
+    unit_id,
+    *,
+    outcome="passed",
+    finished=None,
+    total=600_000,
+    readings=(),
+    too_good_channels=(),
+):
     return FinishedUnitRecord(
         unit_id=unit_id,
         main_board_serial=f"DEMO-UNIT-{unit_id:03d}",
@@ -56,6 +64,7 @@ def record(unit_id, *, outcome="passed", finished=None, total=600_000, readings=
         channel_count=48,
         effective_readings=tuple(readings),
         fail_limit=Decimal("2.5000"),
+        too_good_channels=tuple(too_good_channels),
     )
 
 
@@ -202,6 +211,14 @@ def test_unfinished_open_and_outside_period_records_are_not_listed():
         failures=(failure(1, 10, 1, "1", "1"),),
     )
     assert [item.unit_id for item in result.units] == [1]
+
+
+def test_too_good_warning_does_not_remove_passed_unit_from_recent_finished():
+    result = summarize(
+        (record(1, too_good_channels=(1, 2)),),
+        failures=(failure(1, 10, 1, "1", "1"),),
+    )
+    assert [(item.unit_id, item.outcome) for item in result.units] == [(1, "passed_no_replacement")]
 
 
 def test_ordering_truncation_and_incomplete_flags():
