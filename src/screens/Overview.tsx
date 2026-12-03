@@ -19,7 +19,7 @@ function useMeasuredWidth(fallback: number): [(element: HTMLElement | null) => v
   }, [element]);
   return [setElement, width];
 }
-import { RecentActivity } from '../components/RecentActivity';
+import { RecentActivity, type RecentUnitsView } from '../components/RecentActivity';
 import { css } from '../lib/css';
 import { overviewScope } from '../lib/overviewScope';
 import type { OverviewState, Purpose, TimeRange } from '../types';
@@ -32,6 +32,7 @@ import { loadStationSummary, stationTableRows, type StationSummaryConnectedRespo
 import { UNIT_STATUS_LABEL, UNIT_STATUS_OUTCOME_COLOR, UNIT_STATUS_OUTCOME_ORDER } from '../lib/unitStatusPresentation';
 import { loadUnitTestTime, summarizeUnitTestTime, UNIT_TEST_TIME_EXCLUDED_KEYS, type UnitTestTimeConnectedResponse, type UnitTestTimeOutcomeFilter } from '../lib/api/unitTestTime';
 import { loadRecentFinishedUnits, type RecentFinishedUnitsConnectedResponse } from '../lib/api/recentFinishedUnits';
+import { loadRecentTestedUnits, type RecentTestedUnitsConnectedResponse } from '../lib/api/recentTestedUnits';
 import { filterEchoMatches, NO_FILTERS, type ReportFilters } from '../lib/api/reportFilters';
 import { loadFilterOptions, type FilterOptionsConnectedResponse } from '../lib/api/filterOptions';
 import { firstPassYield, loadFailureKpis, type FailureKpisConnectedResponse } from '../lib/api/failureKpis';
@@ -70,6 +71,8 @@ type FailureWavelengthsState =
   | { kind: 'loading' }
   | { kind: 'failed'; issue: LiveIssue }
   | { kind: 'connected'; data: FailureWavelengthsConnectedResponse };
+
+const RECENT_VIEW_KEY = 'lwa-recent-units-view';
 
 type RecentFinishedUnitsState =
   | { kind: 'loading' }
@@ -312,6 +315,14 @@ export default function Overview() {
  const [stationSummary, setStationSummary] = useState<StationSummaryState>({ kind: 'loading' });
  const [stationRefresh, setStationRefresh] = useState(0);
  const [recentFinishedUnits, setRecentFinishedUnits] = useState<RecentFinishedUnitsState>({ kind: 'loading' });
+ const [recentTestedUnits, setRecentTestedUnits] = useState<LiveLoad<RecentTestedUnitsConnectedResponse>>({ kind: 'loading' });
+ const [recentView, setRecentView] = useState<RecentUnitsView>(() => {
+   try { return localStorage.getItem(RECENT_VIEW_KEY) === 'tested' ? 'tested' : 'finished'; } catch { return 'finished'; }
+ });
+ const changeRecentView = (view: RecentUnitsView) => {
+   setRecentView(view);
+   try { localStorage.setItem(RECENT_VIEW_KEY, view); } catch { /* Storage is optional. */ }
+ };
  const updateLivePurposeCounts = useCallback((counts: Record<Purpose, number> | null) => setLivePurposeCounts(counts), []);
  const resetPurpose = () => setState(current => ({ ...current, purp: { ...PRODUCTION_ONLY } }));
  // Presentation only (accent, heading, purpose labels and the mixed-purpose banner); no synthetic numbers are rendered.
@@ -382,6 +393,15 @@ export default function Overview() {
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setRecentFinishedUnits({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
  }, [filters, purposeKey, retry, selectedPurposes, state.range]);
+ // Recently tested loads only while it is the visible view.
+ useEffect(() => {
+   if (recentView !== 'tested') return;
+   const controller = new AbortController();
+   loadRecentTestedUnits(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
+     .then(result => setRecentTestedUnits(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
+     .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setRecentTestedUnits({ kind: 'failed', issue: liveIssueFromError(error) }); });
+   return () => controller.abort();
+ }, [filters, purposeKey, recentView, retry, selectedPurposes, state.range]);
  useEffect(() => {
    const controller = new AbortController();
    loadChannelFailures(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
@@ -821,7 +841,7 @@ export default function Overview() {
       </div>
     </section>
 
-    <RecentActivity state={recentFinishedUnits} />
+    <RecentActivity view={recentView} onViewChange={changeRecentView} finished={recentFinishedUnits} tested={recentTestedUnits} />
 
     <footer style={css("font-size:12px;color:var(--muted);line-height:1.55;max-width:900px")}>All data comes from the connected read-only test database. Manufacturing disposition is not established.</footer>
     </>}

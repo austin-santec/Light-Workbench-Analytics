@@ -36,6 +36,7 @@ const failureConcentrationRequests = [];
 const stationSummaryRequests = [];
 const filterOptionsRequests = [];
 const recentFinishedRequests = [];
+const recentTestedRequests = [];
 const failureWavelengthsRequests = [];
 const failureKpisRequests = [];
 const unitSearchRequests = [];
@@ -454,6 +455,27 @@ const recentFinishedFixture = url => {
     truncated: recentFinishedMode === 'truncated', incomplete: recentFinishedMode === 'incomplete',
   };
 };
+// Synthetic recently tested units: finished or not, newest test activity first.
+const recentTestedFixture = url => {
+  const finished = recentFinishedFixture(url);
+  const testedUnit = (unit_id, overrides) => ({
+    unit_id, main_board_serial: `DEMO-LIVE-${unit_id}`, switch_model: 'OSX-150', wavelength_mode: 'SM', channel_count: 36, station_number: 99,
+    last_activity_utc: '2026-11-22T19:49:00Z', latest_run_started_at_utc: '2026-11-22T19:15:00Z', latest_run_ended_at_utc: '2026-11-22T19:49:00Z',
+    run_in_progress: false, qualifying_run_count: 2, status: 'failing_recovery_available', finished_outcome: null, failing_channels: 1,
+    worst_il_db: '2.9000', worst_il_wavelength_nm: 1310, worst_il_over_limit: true, ...overrides,
+  });
+  const baseUnits = [
+    testedUnit(711, { last_activity_utc: '2026-11-22T21:30:00Z', latest_run_started_at_utc: '2026-11-22T21:00:00Z', latest_run_ended_at_utc: null, run_in_progress: true, qualifying_run_count: 1, status: 'not_evaluated', failing_channels: 0, worst_il_db: null, worst_il_wavelength_nm: null, worst_il_over_limit: null }),
+    testedUnit(712, {}),
+    testedUnit(713, { switch_model: 'OSX-100', wavelength_mode: 'MM', station_number: 3, last_activity_utc: '2026-11-21T18:00:00Z', status: 'failing_no_measured_recovery', finished_outcome: 'unrecoverable', failing_channels: 2 }),
+    testedUnit(714, { last_activity_utc: '2026-11-20T18:00:00Z', status: 'passing', finished_outcome: 'passed', failing_channels: 0, worst_il_db: '1.2000', worst_il_over_limit: false }),
+  ];
+  const { start_utc, end_utc } = finished.period;
+  return {
+    ...finished, truncated: false, incomplete: false,
+    units: baseUnits.filter(unit => Date.parse(unit.last_activity_utc) >= Date.parse(start_utc) && Date.parse(unit.last_activity_utc) < Date.parse(end_utc)),
+  };
+};
 const channelFailuresFixture = url => {
   const period = url.searchParams.get('period') || 'last_30_days';
   const purposes = url.searchParams.getAll('purpose').length ? url.searchParams.getAll('purpose') : ['production'];
@@ -713,6 +735,15 @@ await page.route('**/api/v1/reporting/recent-finished-units?*', async route => {
     body: JSON.stringify(runActivityMode === 'not_connected' ? { data_source: 'not_connected' } : recentFinishedFixture(url)),
   });
 });
+await page.route('**/api/v1/reporting/recent-tested-units?*', async route => {
+  const url = new URL(route.request().url());
+  recentTestedRequests.push(url);
+  await route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify(runActivityMode === 'not_connected' ? { data_source: 'not_connected' } : recentTestedFixture(url)),
+  });
+});
 await page.route('**/api/v1/reporting/failure-wavelengths?*', async route => {
   const url = new URL(route.request().url());
   failureWavelengthsRequests.push(url);
@@ -820,7 +851,7 @@ page.on('response', response => {
 });
 page.on('requestfailed', request => {
   const pathname = new URL(request.url()).pathname;
-  const expectedUnmountCancellation = (['/api/v1/reporting/run-activity', '/api/v1/reporting/test-time-by-configuration', '/api/v1/reporting/channel-activity', '/api/v1/reporting/failure-rate', '/api/v1/reporting/replacement-activity', '/api/v1/reporting/unit-status', '/api/v1/reporting/unit-test-time', '/api/v1/reporting/recent-finished-units', '/api/v1/reporting/failure-wavelengths', '/api/v1/reporting/unit-outcomes-weekly', '/api/v1/reporting/recommendation-usage', '/api/v1/reporting/channel-failures', '/api/v1/reporting/failure-concentration', '/api/v1/reporting/failure-kpis', '/api/v1/reporting/station-summary', '/api/v1/reporting/filter-options', '/api/v1/units/search', '/api/v1/query/schema', '/api/v1/query/execute'].includes(pathname) || /^\/api\/v1\/units\/[0-9]+$/.test(pathname)) && request.failure()?.errorText === 'net::ERR_ABORTED';
+  const expectedUnmountCancellation = (['/api/v1/reporting/run-activity', '/api/v1/reporting/test-time-by-configuration', '/api/v1/reporting/channel-activity', '/api/v1/reporting/failure-rate', '/api/v1/reporting/replacement-activity', '/api/v1/reporting/unit-status', '/api/v1/reporting/unit-test-time', '/api/v1/reporting/recent-finished-units', '/api/v1/reporting/recent-tested-units', '/api/v1/reporting/failure-wavelengths', '/api/v1/reporting/unit-outcomes-weekly', '/api/v1/reporting/recommendation-usage', '/api/v1/reporting/channel-failures', '/api/v1/reporting/failure-concentration', '/api/v1/reporting/failure-kpis', '/api/v1/reporting/station-summary', '/api/v1/reporting/filter-options', '/api/v1/units/search', '/api/v1/query/schema', '/api/v1/query/execute'].includes(pathname) || /^\/api\/v1\/units\/[0-9]+$/.test(pathname)) && request.failure()?.errorText === 'net::ERR_ABORTED';
   if (!expectedUnmountCancellation) errors.push(`Request failed: ${request.url()} ${request.failure()?.errorText}`);
 });
 const check = label => { checks.push(label); console.log(`PASS ${label}`); };
@@ -1623,6 +1654,35 @@ try {
   await setOverviewRange(page, 'month');
   await table.getByRole('link', { name: 'DEMO-LIVE-703' }).waitFor();
   check('Live activity rows, links, Pacific dates, nulls, limit color, dynamic filters, sorting, empty, truncated, incomplete, and summary re-requests');
+
+  // Recently tested view: loads only when chosen, lists unfinished units with their current status, and is remembered.
+  const recentView = page.getByRole('group', { name: 'Recent units view' });
+  assert.equal(await recentView.getByRole('button', { name: 'Finished', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(recentTestedRequests.length, 0);
+  await recentView.getByRole('button', { name: 'Recently tested', exact: true }).click();
+  const testedTable = page.getByRole('table', { name: 'Recently tested units' });
+  await testedTable.getByRole('link', { name: 'DEMO-LIVE-711' }).waitFor();
+  await page.getByRole('heading', { name: 'Recently tested units', exact: true }).waitFor();
+  assert.equal(recentTestedRequests.at(-1).searchParams.get('period'), 'last_30_days');
+  assert.equal(recentTestedRequests.at(-1).searchParams.getAll('purpose').join(','), 'production');
+  assert.deepEqual(await testedTable.locator('tbody tr td:first-child').allTextContents(), ['DEMO-LIVE-711', 'DEMO-LIVE-712', 'DEMO-LIVE-713', 'DEMO-LIVE-714']);
+  const testedText = await testedTable.locator('tbody').innerText();
+  for (const expected of ['In progress', 'Failing · recovery available', 'Unrecoverable · finished', 'Passed · finished', 'Yesterday 11:49', 'OSX-150 · SM · 36', 'St 99']) assert.ok(testedText.includes(expected), `tested table shows ${expected}`);
+  assert.equal(await testedTable.getByRole('link', { name: 'DEMO-LIVE-712' }).getAttribute('href'), '#/unit?unit=712');
+  assert.equal(await testedTable.locator('[title*="over saved limit"]').count(), 2);
+  await page.getByLabel('Activity model').selectOption('OSX-100');
+  assert.equal(await testedTable.locator('tbody tr').count(), 1);
+  await page.getByRole('button', { name: 'Reset activity filters' }).click();
+  await setOverviewRange(page, 'yesterday');
+  await testedTable.getByRole('link', { name: 'DEMO-LIVE-711' }).waitFor();
+  assert.equal(recentTestedRequests.at(-1).searchParams.get('period'), 'yesterday');
+  await page.reload();
+  await page.locator('h1').waitFor();
+  await page.getByRole('table', { name: 'Recently tested units' }).waitFor();
+  await page.getByRole('group', { name: 'Recent units view' }).getByRole('button', { name: 'Finished', exact: true }).click();
+  await page.getByRole('table', { name: 'Recently finished units' }).waitFor();
+  await setOverviewRange(page, 'month');
+  check('Recently tested toggle lists unfinished units with current status, follows the summary range, filters locally, and is remembered');
 
   const wavelengths = page.locator('#failure-wavelengths');
   await wavelengths.waitFor();

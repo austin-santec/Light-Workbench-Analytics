@@ -149,6 +149,10 @@ class RecentFinishedUnitsQueryParams(UnitTestTimeQueryParams):
     pass
 
 
+class RecentTestedUnitsQueryParams(UnitTestTimeQueryParams):
+    pass
+
+
 class FailureKpisQueryParams(UnitTestTimeQueryParams):
     pass
 
@@ -631,6 +635,79 @@ class RecentFinishedUnitsConnectedResponse(BaseModel):
     units: list[RecentFinishedUnitResponse] = Field(max_length=100)
     truncated: bool
     incomplete: bool
+
+
+class RecentTestedUnitResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    unit_id: int = Field(gt=0)
+    main_board_serial: str = Field(min_length=1)
+    switch_model: str = Field(min_length=1)
+    wavelength_mode: Literal["SM", "MM"]
+    channel_count: int | None = Field(default=None, gt=0)
+    station_number: int | None = Field(default=None, gt=0)
+    last_activity_utc: AwareDatetime
+    latest_run_started_at_utc: AwareDatetime
+    latest_run_ended_at_utc: AwareDatetime | None = None
+    run_in_progress: bool
+    qualifying_run_count: int = Field(ge=1)
+    status: Literal[
+        "review_required",
+        "not_evaluated",
+        "passing",
+        "failing_recovery_available",
+        "failing_needs_analysis",
+        "failing_no_measured_recovery",
+    ]
+    finished_outcome: Literal["passed", "unrecoverable"] | None = None
+    failing_channels: int = Field(ge=0)
+    worst_il_db: Decimal | None = None
+    worst_il_wavelength_nm: int | None = Field(default=None, gt=0)
+    worst_il_over_limit: bool | None = None
+
+    @model_validator(mode="after")
+    def consistent_status_and_worst_il(self) -> Self:
+        if self.finished_outcome == "passed" and self.status != "passing":
+            raise ValueError("Passed finished outcome requires passing status")
+        if (
+            self.finished_outcome == "unrecoverable"
+            and self.status != "failing_no_measured_recovery"
+        ):
+            raise ValueError("Unrecoverable outcome requires no measured recovery status")
+        worst_fields = (
+            self.worst_il_db,
+            self.worst_il_wavelength_nm,
+            self.worst_il_over_limit,
+        )
+        if any(value is None for value in worst_fields) and not all(
+            value is None for value in worst_fields
+        ):
+            raise ValueError("Worst IL fields must all be null or all be set")
+        return self
+
+
+class RecentTestedUnitsConnectedResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    data_source: Literal["test_database"] = "test_database"
+    tls: Literal["verified", "encrypted_unverified"]
+    period: UnitTestTimePeriodResponse
+    filters: UnitTestTimeFilters
+    extracted_at_utc: AwareDatetime
+    timezone: Literal["America/Los_Angeles"] = "America/Los_Angeles"
+    units: list[RecentTestedUnitResponse] = Field(max_length=100)
+    truncated: bool
+    incomplete: bool
+
+    @model_validator(mode="after")
+    def units_are_ordered(self) -> Self:
+        expected = sorted(
+            self.units,
+            key=lambda unit: (-unit.last_activity_utc.timestamp(), unit.unit_id),
+        )
+        if self.units != expected:
+            raise ValueError("Units must be ordered by last activity then unit ID")
+        return self
 
 
 class FailureKpiUnitsResponse(BaseModel):

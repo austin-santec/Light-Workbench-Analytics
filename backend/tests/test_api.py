@@ -475,6 +475,7 @@ def test_openapi_matches_error_and_query_contracts(client):
         "/api/v1/reporting/filter-options",
         "/api/v1/reporting/recommendation-usage",
         "/api/v1/reporting/recent-finished-units",
+        "/api/v1/reporting/recent-tested-units",
         "/api/v1/reporting/replacement-activity",
         "/api/v1/reporting/station-summary",
         "/api/v1/reporting/test-time-by-configuration",
@@ -561,6 +562,13 @@ def test_openapi_matches_error_and_query_contracts(client):
         shared_filters | {"period"}
     )
     assert recent_finished["responses"]["503"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ReportingFailureResponse"
+    }
+    recent_tested = spec["paths"]["/api/v1/reporting/recent-tested-units"]["get"]
+    assert {parameter["name"] for parameter in recent_tested["parameters"]} == (
+        shared_filters | {"period"}
+    )
+    assert recent_tested["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     unit_outcomes = spec["paths"]["/api/v1/reporting/unit-outcomes-weekly"]["get"]

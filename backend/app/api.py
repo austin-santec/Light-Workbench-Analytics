@@ -25,6 +25,7 @@ from app.reporting.models import (
     FailureWavelengthsQuery,
     FilterOptionsQuery,
     RecentFinishedUnitsQuery,
+    RecentTestedUnitsQuery,
     RecommendationUsageQuery,
     ReplacementActivityQuery,
     RunQuery,
@@ -78,6 +79,8 @@ from app.schemas import (
     QuerySchemaObjectResponse,
     RecentFinishedUnitsConnectedResponse,
     RecentFinishedUnitsQueryParams,
+    RecentTestedUnitsConnectedResponse,
+    RecentTestedUnitsQueryParams,
     RecommendationUsageAnalyses,
     RecommendationUsageAverageResponse,
     RecommendationUsageConnectedResponse,
@@ -256,6 +259,24 @@ def validated_recent_finished_units_query(
 ) -> RecentFinishedUnitsQuery:
     try:
         return RecentFinishedUnitsQuery(
+            period=params.period,
+            purposes=tuple(params.purpose),
+            **_reporting_filter_values(params, request),
+        )
+    except ValidationError as exc:
+        errors = [
+            item | {"loc": ("query", *item["loc"])}
+            for item in exc.errors(include_url=False, include_input=False, include_context=False)
+        ]
+        raise RequestValidationError(errors) from None
+
+
+def validated_recent_tested_units_query(
+    params: Annotated[RecentTestedUnitsQueryParams, Query()],
+    request: Request,
+) -> RecentTestedUnitsQuery:
+    try:
+        return RecentTestedUnitsQuery(
             period=params.period,
             purposes=tuple(params.purpose),
             **_reporting_filter_values(params, request),
@@ -1124,6 +1145,43 @@ def recent_finished_units(
             partial=window.partial,
         ),
         filters=_reporting_filter_echo(query),
+        units=[asdict(unit) for unit in metrics.units],
+        truncated=metrics.truncated,
+        incomplete=metrics.incomplete,
+    )
+
+
+@router.get(
+    "/reporting/recent-tested-units",
+    response_model=RecentTestedUnitsConnectedResponse | RunActivityNotConnectedResponse,
+    responses={503: {"model": ReportingFailureResponse}},
+    tags=["reporting"],
+)
+def recent_tested_units(
+    query: Annotated[RecentTestedUnitsQuery, Depends(validated_recent_tested_units_query)],
+    access: Annotated[ReportingAccess | None, Depends(get_reporting_access)],
+    extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
+) -> RecentTestedUnitsConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
+    """Newest units in the selected Pacific D16 test-activity cohort."""
+    if access is None:
+        return RunActivityNotConnectedResponse()
+    boundaries = compute_channel_activity_boundaries(extracted_at)
+    try:
+        metrics = access.repository.get_recent_tested_units(query, boundaries)
+    except ReportingError as exc:
+        return JSONResponse(status_code=503, content={"code": exc.code})
+    window = boundaries.periods[query.period]
+    return RecentTestedUnitsConnectedResponse(
+        tls=access.tls,
+        period=UnitTestTimePeriodResponse(
+            key=query.period,
+            start_utc=window.start_utc,
+            end_utc=window.end_utc,
+            partial=window.partial,
+        ),
+        filters=_reporting_filter_echo(query),
+        extracted_at_utc=boundaries.extracted_at_utc,
+        timezone=PACIFIC_TIMEZONE_NAME,
         units=[asdict(unit) for unit in metrics.units],
         truncated=metrics.truncated,
         incomplete=metrics.incomplete,

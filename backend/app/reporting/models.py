@@ -147,6 +147,10 @@ class RecentFinishedUnitsQuery(UnitTestTimeQuery):
     """Filters for the bounded D17 recent-finished-unit table."""
 
 
+class RecentTestedUnitsQuery(UnitTestTimeQuery):
+    """Filters for the bounded D16 recent-tested-unit table."""
+
+
 class FailureKpisQuery(UnitTestTimeQuery):
     """Filters for the live Failures KPI counts."""
 

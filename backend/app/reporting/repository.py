@@ -50,6 +50,7 @@ from app.reporting.models import (
     FailureWavelengthTotals,
     FilterOptionsQuery,
     RecentFinishedUnitsQuery,
+    RecentTestedUnitsQuery,
     RecommendationUsageMetrics,
     RecommendationUsageQuery,
     ReplacementActivityCounts,
@@ -76,6 +77,10 @@ from app.reporting.models import (
 from app.reporting.recent_finished_units import (
     RecentFinishedUnitsMetrics,
     read_recent_finished_units,
+)
+from app.reporting.recent_tested_units import (
+    RecentTestedUnitsMetrics,
+    read_recent_tested_units,
 )
 from app.reporting.recommendation_usage import read_recommendation_usage
 from app.reporting.schema import (
@@ -1678,6 +1683,9 @@ class ReportingRepository(Protocol):
     def get_recent_finished_units(
         self, query: RecentFinishedUnitsQuery, boundaries: ChannelActivityBoundaries
     ) -> RecentFinishedUnitsMetrics: ...
+    def get_recent_tested_units(
+        self, query: RecentTestedUnitsQuery, boundaries: ChannelActivityBoundaries
+    ) -> RecentTestedUnitsMetrics: ...
     def get_unit_outcomes_weekly(
         self, query: UnitOutcomesWeeklyQuery, boundaries: WeeklyOutcomeBoundaries
     ) -> UnitOutcomesWeeklyMetrics: ...
@@ -1935,6 +1943,14 @@ class SqlServerReportingRepository:
                 validated_failure_limits=_validated_failure_limits,
                 normalized_sql_limit=_normalized_sql_limit,
             )
+
+    def get_recent_tested_units(
+        self, query: RecentTestedUnitsQuery, boundaries: ChannelActivityBoundaries
+    ) -> RecentTestedUnitsMetrics:
+        query = RecentTestedUnitsQuery.model_validate(query.model_dump())
+        with self._adapter.cursor() as cursor:
+            self._preflight(cursor)
+            return read_recent_tested_units(cursor, query, boundaries.periods[query.period])
 
     def get_unit_outcomes_weekly(
         self, query: UnitOutcomesWeeklyQuery, boundaries: WeeklyOutcomeBoundaries
