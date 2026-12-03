@@ -7,7 +7,7 @@ export interface FilterOptionsConnectedResponse {
   tls: 'verified' | 'encrypted_unverified';
   extracted_at_utc: string;
   timezone: 'America/Los_Angeles';
-  period: { key: 'last_30_days'; start_utc: string; end_utc: string; partial: boolean };
+  period: { key: 'last_30_days'; start_utc: string; end_utc: string; partial: boolean; start_date: null; end_date: null };
   filters: { purpose: Purpose[] };
   switch_models: string[];
   wavelength_modes: ('SM' | 'MM')[];
@@ -63,7 +63,7 @@ export function isFilterOptionsConnectedResponse(value: unknown): value is Filte
     || typeof value.incomplete !== 'boolean'
     || typeof value.operators_truncated !== 'boolean') return false;
   const period = value.period;
-  if (!isRecord(period) || !exactKeys(period, ['key', 'start_utc', 'end_utc', 'partial'])
+  if (!isRecord(period) || !exactKeys(period, ['key', 'start_utc', 'end_utc', 'partial', 'start_date', 'end_date']) || period.start_date !== null || period.end_date !== null
     || period.key !== 'last_30_days' || !utcTimestamp(period.start_utc) || !utcTimestamp(period.end_utc)
     || typeof period.partial !== 'boolean') return false;
   if (!isRecord(value.filters) || !exactKeys(value.filters, ['purpose']) || !validPurposes(value.filters.purpose)) return false;

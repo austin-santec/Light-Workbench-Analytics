@@ -1,5 +1,5 @@
 import type { Purpose } from '../../types';
-import { CHANNEL_ACTIVITY_PERIODS, type ChannelActivityPeriodKey } from './channelActivity';
+import { isPeriodEcho, isPeriodRequest, periodEchoMatches, periodParams, type PeriodEcho, type PeriodRequest } from './period';
 import { RUN_PURPOSES, RunActivityClientError } from './runActivity';
 import { appendReportFilters, filterEchoMatches, isReportFilterEcho, NO_FILTERS, type ReportFilterEcho, type ReportFilters } from './reportFilters';
 
@@ -30,7 +30,7 @@ export interface StationSummaryConnectedResponse {
   tls: 'verified' | 'encrypted_unverified';
   extracted_at_utc: string;
   timezone: 'America/Los_Angeles';
-  period: { key: ChannelActivityPeriodKey; start_utc: string; end_utc: string; partial: boolean };
+  period: PeriodEcho;
   filters: ReportFilterEcho;
   classification_rule: 'strict >, run limit snapshot';
   stations: StationRow[];
@@ -83,7 +83,7 @@ export function isStationSummaryConnectedResponse(value: unknown): value is Stat
   ])) return false;
   if (value.data_source !== 'test_database' || !['verified', 'encrypted_unverified'].includes(value.tls as string) || !utcTimestamp(value.extracted_at_utc) || value.timezone !== 'America/Los_Angeles' || value.classification_rule !== 'strict >, run limit snapshot' || typeof value.incomplete !== 'boolean') return false;
   const period = value.period;
-  if (!isRecord(period) || !exactKeys(period, ['key', 'start_utc', 'end_utc', 'partial']) || !CHANNEL_ACTIVITY_PERIODS.includes(period.key as ChannelActivityPeriodKey) || !utcTimestamp(period.start_utc) || !utcTimestamp(period.end_utc) || typeof period.partial !== 'boolean' || Date.parse(period.start_utc) > Date.parse(period.end_utc)) return false;
+  if (!isRecord(period) || !isPeriodEcho(period) || !utcTimestamp(period.start_utc) || !utcTimestamp(period.end_utc) || typeof period.partial !== 'boolean' || Date.parse(period.start_utc) > Date.parse(period.end_utc)) return false;
   if (!isReportFilterEcho(value.filters)) return false;
   if (!isCounts(value.totals) || !Array.isArray(value.stations)) return false;
   const stations = value.stations;
@@ -106,11 +106,11 @@ async function readJson(response: Response): Promise<unknown> {
   try { return await response.json(); } catch { throw new RunActivityClientError('invalid_response'); }
 }
 
-export async function loadStationSummary(period: ChannelActivityPeriodKey, purposes: readonly Purpose[], signal: AbortSignal, filters: ReportFilters = NO_FILTERS): Promise<StationSummaryResult> {
-  if (!CHANNEL_ACTIVITY_PERIODS.includes(period) || purposes.length < 1 || purposes.length > RUN_PURPOSES.length || new Set(purposes).size !== purposes.length || purposes.some(purpose => !RUN_PURPOSES.includes(purpose))) {
+export async function loadStationSummary(period: PeriodRequest, purposes: readonly Purpose[], signal: AbortSignal, filters: ReportFilters = NO_FILTERS): Promise<StationSummaryResult> {
+  if (!isPeriodRequest(period) || purposes.length < 1 || purposes.length > RUN_PURPOSES.length || new Set(purposes).size !== purposes.length || purposes.some(purpose => !RUN_PURPOSES.includes(purpose))) {
     throw new RunActivityClientError('invalid_response');
   }
-  const query = new URLSearchParams({ period });
+  const query = periodParams(period);
   purposes.forEach(purpose => query.append('purpose', purpose));
   appendReportFilters(query, filters);
   const response = await fetch(`/api/v1/reporting/station-summary?${query}`, { signal, headers: { Accept: 'application/json' } });
@@ -122,7 +122,7 @@ export async function loadStationSummary(period: ChannelActivityPeriodKey, purpo
   }
   if (!response.ok) throw new RunActivityClientError(response.status >= 500 ? 'unreachable' : 'request_failed');
   if (isRecord(body) && exactKeys(body, ['data_source']) && body.data_source === 'not_connected') return { data_source: 'not_connected' };
-  if (!isStationSummaryConnectedResponse(body) || body.period.key !== period || !filterEchoMatches(body.filters, purposes, filters)) throw new RunActivityClientError('invalid_response');
+  if (!isStationSummaryConnectedResponse(body) || !periodEchoMatches(body.period, period) || !filterEchoMatches(body.filters, purposes, filters)) throw new RunActivityClientError('invalid_response');
   return body;
 }
 

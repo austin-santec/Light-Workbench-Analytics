@@ -1,10 +1,36 @@
-from datetime import UTC, timedelta
+from datetime import UTC, date, timedelta
 from enum import StrEnum
 from typing import Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas import OperatorFilter, RunPurpose
+
+PeriodKey = Literal["today", "yesterday", "this_week", "last_30_days", "custom"]
+
+
+class CustomDateRangeQuery(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    start_date: date | None = None
+    end_date: date | None = None
+
+    @model_validator(mode="after")
+    def dates_are_paired(self) -> Self:
+        if (self.start_date is None) != (self.end_date is None):
+            raise ValueError("Both start_date and end_date are required together")
+        return self
+
+
+class PeriodQuery(CustomDateRangeQuery):
+    period: PeriodKey = "last_30_days"
+
+    @model_validator(mode="after")
+    def dates_match_period(self) -> Self:
+        has_dates = self.start_date is not None and self.end_date is not None
+        if (self.period == "custom") != has_dates:
+            raise ValueError("Dates must be set if and only if period is custom")
+        return self
 
 
 class CompletionStatus(StrEnum):
@@ -73,9 +99,9 @@ class ReportingFilterQuery(BaseModel):
     operator: OperatorFilter | None = None
 
 
-class UnitSearchQuery(ReportingFilterQuery):
+class UnitSearchQuery(ReportingFilterQuery, CustomDateRangeQuery):
     q: str | None = Field(default=None, min_length=2, max_length=100)
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] | None = None
+    period: PeriodKey | None = None
     purposes: tuple[RunPurpose, ...] | None = None
 
     @field_validator("q", mode="before")
@@ -111,6 +137,9 @@ class UnitSearchQuery(ReportingFilterQuery):
 
     @model_validator(mode="after")
     def query_or_filter_required(self) -> Self:
+        has_dates = self.start_date is not None and self.end_date is not None
+        if (self.period == "custom") != has_dates:
+            raise ValueError("Dates must be set if and only if period is custom")
         if self.q is None and not self.filter_mode:
             raise ValueError("A search query or at least one filter is required")
         return self
@@ -129,18 +158,16 @@ class PurposeQuery(BaseModel):
         return value
 
 
-class ChannelActivityQuery(ReportingFilterQuery, PurposeQuery):
+class ChannelActivityQuery(ReportingFilterQuery, PurposeQuery, CustomDateRangeQuery):
     pass
 
 
-class UnitStatusQuery(ReportingFilterQuery, PurposeQuery):
+class UnitStatusQuery(ReportingFilterQuery, PurposeQuery, PeriodQuery):
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] = "last_30_days"
 
-
-class UnitTestTimeQuery(ReportingFilterQuery, PurposeQuery):
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] = "last_30_days"
+class UnitTestTimeQuery(ReportingFilterQuery, PurposeQuery, PeriodQuery):
+    pass
 
 
 class RecentFinishedUnitsQuery(UnitTestTimeQuery):
@@ -217,8 +244,8 @@ class UnitOutcomesWeeklyQuery(ReportingFilterQuery, PurposeQuery):
     pass
 
 
-class RecommendationUsageQuery(ReportingFilterQuery, PurposeQuery):
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] = "last_30_days"
+class RecommendationUsageQuery(ReportingFilterQuery, PurposeQuery, PeriodQuery):
+    pass
 
 
 class RunMetadata(BaseModel):
@@ -345,16 +372,16 @@ class FailureRateMetrics(BaseModel):
     incomplete: bool
 
 
-class ChannelFailuresQuery(ReportingFilterQuery, PurposeQuery):
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] = "last_30_days"
+class ChannelFailuresQuery(ReportingFilterQuery, PurposeQuery, PeriodQuery):
+    pass
 
 
-class FailureConcentrationQuery(ReportingFilterQuery, PurposeQuery):
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] = "last_30_days"
+class FailureConcentrationQuery(ReportingFilterQuery, PurposeQuery, PeriodQuery):
+    pass
 
 
-class StationSummaryQuery(ReportingFilterQuery, PurposeQuery):
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] = "last_30_days"
+class StationSummaryQuery(ReportingFilterQuery, PurposeQuery, PeriodQuery):
+    pass
 
 
 class FilterOptionsQuery(PurposeQuery):
@@ -422,8 +449,8 @@ class FailureConcentrationMetrics(BaseModel):
     incomplete: bool
 
 
-class FailureWavelengthsQuery(ReportingFilterQuery, PurposeQuery):
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] = "last_30_days"
+class FailureWavelengthsQuery(ReportingFilterQuery, PurposeQuery, PeriodQuery):
+    pass
 
 
 class FailureWavelengthPair(BaseModel):
@@ -475,7 +502,7 @@ class FailureWavelengthsMetrics(BaseModel):
         return self
 
 
-class ReplacementActivityQuery(BaseModel):
+class ReplacementActivityQuery(CustomDateRangeQuery):
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
     switch_model: str | None = Field(default=None, min_length=1, max_length=30)

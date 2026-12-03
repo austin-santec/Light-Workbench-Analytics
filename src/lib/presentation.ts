@@ -6,6 +6,7 @@ export const PURPOSES: readonly Purpose[] = ['production', 'engineering', 'train
 export const TIME_RANGES: readonly Choice<TimeRange>[] = [
   { value: 'today', label: 'Today' }, { value: 'yesterday', label: 'Yesterday' },
   { value: 'week', label: 'This week' }, { value: 'month', label: 'Last 30 days' },
+  { value: 'custom', label: 'Custom range' },
 ];
 export const RESULT_VIEWS: readonly Choice<QueryView>[] = [{ value: 'table', label: 'Table' }, { value: 'chart', label: 'Chart' }];
 export const PRODUCTION_ONLY: Record<Purpose, boolean> = { production: true, engineering: false, training: false, calibration: false };

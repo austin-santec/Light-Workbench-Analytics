@@ -1,4 +1,5 @@
 import { RunActivityClientError } from './runActivity';
+import { isIsoDate, type CustomPeriod } from './period';
 
 export const REPLACEMENT_PERIODS = ['today', 'yesterday', 'this_week', 'last_30_days'] as const;
 export const REPLACEMENT_ATTRIBUTIONS = ['all', 'production', 'engineering', 'training', 'calibration', 'unattributed'] as const;
@@ -29,7 +30,7 @@ export interface ReplacementActivityConnectedResponse {
   extracted_at_utc: string;
   timezone: 'America/Los_Angeles';
   filters: { switch_model: string | null };
-  periods: Record<ReplacementPeriodKey, ReplacementPeriod>;
+  periods: Record<ReplacementPeriodKey, ReplacementPeriod> & { custom?: ReplacementPeriod & CustomPeriod };
   daily: ReplacementDay[];
   administrative_exclusions: number;
   incomplete: boolean;
@@ -60,6 +61,8 @@ function isCounts(value: unknown): value is ReplacementCounts {
   return value.events_per_unit === null || (typeof value.events_per_unit === 'number' && Number.isFinite(value.events_per_unit) && value.events_per_unit >= 0);
 }
 
+const isPeriodWithoutDates = (value: Record<string, unknown>) => isPeriod(Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'start_date' && key !== 'end_date')), false);
+
 function isPeriod(value: unknown, day: boolean): value is ReplacementPeriod | ReplacementDay {
   const keys = ['start_utc', 'end_utc', 'partial', 'by_attribution'];
   if (day) keys.push('date');
@@ -74,9 +77,12 @@ export function isReplacementActivityConnectedResponse(value: unknown): value is
   if (!isRecord(value) || !exactKeys(value, ['data_source', 'tls', 'extracted_at_utc', 'timezone', 'filters', 'periods', 'daily', 'administrative_exclusions', 'incomplete'])) return false;
   if (value.data_source !== 'test_database' || !['verified', 'encrypted_unverified'].includes(value.tls as string) || !utcTimestamp(value.extracted_at_utc) || value.timezone !== 'America/Los_Angeles') return false;
   if (!isRecord(value.filters) || !exactKeys(value.filters, ['switch_model']) || !(value.filters.switch_model === null || (typeof value.filters.switch_model === 'string' && value.filters.switch_model.length >= 1 && value.filters.switch_model.length <= 30))) return false;
-  if (!isRecord(value.periods) || !exactKeys(value.periods, REPLACEMENT_PERIODS)) return false;
+  if (!isRecord(value.periods)) return false;
   const periods = value.periods;
   if (!REPLACEMENT_PERIODS.every(key => isPeriod(periods[key], false))) return false;
+  const customEntry = periods.custom;
+  if (!exactKeys(periods, customEntry === undefined ? REPLACEMENT_PERIODS : [...REPLACEMENT_PERIODS, 'custom'])) return false;
+  if (customEntry !== undefined && !(isRecord(customEntry) && isPeriodWithoutDates(customEntry) && isIsoDate(customEntry.start_date) && isIsoDate(customEntry.end_date) && customEntry.start_date <= customEntry.end_date)) return false;
   if (!Array.isArray(value.daily) || value.daily.length !== 31 || !value.daily.every(day => isPeriod(day, true))) return false;
   const daily = value.daily as ReplacementDay[];
   return nonnegativeInteger(value.administrative_exclusions) && value.administrative_exclusions === 0
@@ -88,9 +94,10 @@ async function readJson(response: Response): Promise<unknown> {
   try { return await response.json(); } catch { throw new RunActivityClientError('invalid_response'); }
 }
 
-export async function loadReplacementActivity(switchModel: string | null, signal: AbortSignal): Promise<ReplacementActivityResult> {
+export async function loadReplacementActivity(switchModel: string | null, signal: AbortSignal, custom: CustomPeriod | null = null): Promise<ReplacementActivityResult> {
   const query = new URLSearchParams();
   if (switchModel !== null) query.set('switch_model', switchModel);
+  if (custom !== null) { query.set('start_date', custom.start_date); query.set('end_date', custom.end_date); }
   const suffix = query.size ? `?${query}` : '';
   const response = await fetch(`/api/v1/reporting/replacement-activity${suffix}`, { signal, headers: { Accept: 'application/json' } });
   const body = await readJson(response);
@@ -102,5 +109,8 @@ export async function loadReplacementActivity(switchModel: string | null, signal
   if (!response.ok) throw new RunActivityClientError(response.status >= 500 ? 'unreachable' : 'request_failed');
   if (isRecord(body) && exactKeys(body, ['data_source']) && body.data_source === 'not_connected') return { data_source: 'not_connected' };
   if (!isReplacementActivityConnectedResponse(body) || body.filters.switch_model !== switchModel) throw new RunActivityClientError('invalid_response');
+  if (custom === null ? body.periods.custom !== undefined : !(body.periods.custom && body.periods.custom.start_date === custom.start_date && body.periods.custom.end_date === custom.end_date)) {
+    throw new RunActivityClientError('invalid_response');
+  }
   return body;
 }

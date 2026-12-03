@@ -1,5 +1,5 @@
 import type { Purpose } from '../../types';
-import { CHANNEL_ACTIVITY_PERIODS, type ChannelActivityPeriodKey } from './channelActivity';
+import { isPeriodEcho, isPeriodRequest, periodEchoMatches, periodParams, type PeriodEcho, type PeriodRequest } from './period';
 import { RUN_PURPOSES, RunActivityClientError } from './runActivity';
 import { appendReportFilters, filterEchoMatches, isReportFilterEcho, NO_FILTERS, type ReportFilterEcho, type ReportFilters } from './reportFilters';
 
@@ -34,12 +34,7 @@ export interface UnitTestTimeConnectedResponse {
   tls: 'verified' | 'encrypted_unverified';
   extracted_at_utc: string;
   timezone: 'America/Los_Angeles';
-  period: {
-    key: ChannelActivityPeriodKey;
-    start_utc: string;
-    end_utc: string;
-    partial: boolean;
-  };
+  period: PeriodEcho;
   filters: ReportFilterEcho;
   units: UnitTestTimeItem[];
   finished: Record<UnitTestTimeOutcome, number>;
@@ -105,7 +100,7 @@ function isUnit(value: unknown): value is UnitTestTimeItem {
 export function isUnitTestTimeConnectedResponse(value: unknown): value is UnitTestTimeConnectedResponse {
   if (!isRecord(value) || !exactKeys(value, ['data_source', 'tls', 'extracted_at_utc', 'timezone', 'period', 'filters', 'units', 'finished', 'excluded', 'incomplete'])) return false;
   if (value.data_source !== 'test_database' || !['verified', 'encrypted_unverified'].includes(value.tls as string) || !utcTimestamp(value.extracted_at_utc) || value.timezone !== 'America/Los_Angeles' || typeof value.incomplete !== 'boolean') return false;
-  if (!isRecord(value.period) || !exactKeys(value.period, ['key', 'start_utc', 'end_utc', 'partial']) || typeof value.period.key !== 'string' || !CHANNEL_ACTIVITY_PERIODS.includes(value.period.key as ChannelActivityPeriodKey) || !utcTimestamp(value.period.start_utc) || !utcTimestamp(value.period.end_utc) || typeof value.period.partial !== 'boolean' || Date.parse(value.period.start_utc) > Date.parse(value.period.end_utc)) return false;
+  if (!isRecord(value.period) || !isPeriodEcho(value.period) || !utcTimestamp(value.period.start_utc) || !utcTimestamp(value.period.end_utc) || typeof value.period.partial !== 'boolean' || Date.parse(value.period.start_utc) > Date.parse(value.period.end_utc)) return false;
   if (!isReportFilterEcho(value.filters)) return false;
   if (!Array.isArray(value.units) || !value.units.every(isUnit)) return false;
   const units = value.units as UnitTestTimeItem[];
@@ -126,13 +121,13 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 export async function loadUnitTestTime(
-  period: ChannelActivityPeriodKey,
+  period: PeriodRequest,
   purposes: readonly Purpose[],
   signal: AbortSignal,
   filters: ReportFilters = NO_FILTERS,
 ): Promise<UnitTestTimeResult> {
-  if (!CHANNEL_ACTIVITY_PERIODS.includes(period) || purposes.length < 1 || purposes.length > RUN_PURPOSES.length || new Set(purposes).size !== purposes.length || purposes.some(purpose => !RUN_PURPOSES.includes(purpose))) throw new RunActivityClientError('invalid_response');
-  const query = new URLSearchParams({ period });
+  if (!isPeriodRequest(period) || purposes.length < 1 || purposes.length > RUN_PURPOSES.length || new Set(purposes).size !== purposes.length || purposes.some(purpose => !RUN_PURPOSES.includes(purpose))) throw new RunActivityClientError('invalid_response');
+  const query = periodParams(period);
   purposes.forEach(purpose => query.append('purpose', purpose));
   appendReportFilters(query, filters);
   const response = await fetch(`/api/v1/reporting/unit-test-time?${query}`, { signal, headers: { Accept: 'application/json' } });
@@ -144,7 +139,7 @@ export async function loadUnitTestTime(
   }
   if (!response.ok) throw new RunActivityClientError(response.status >= 500 ? 'unreachable' : 'request_failed');
   if (isRecord(body) && exactKeys(body, ['data_source']) && body.data_source === 'not_connected') return { data_source: 'not_connected' };
-  if (!isUnitTestTimeConnectedResponse(body) || body.period.key !== period || !filterEchoMatches(body.filters, purposes, filters)) throw new RunActivityClientError('invalid_response');
+  if (!isUnitTestTimeConnectedResponse(body) || !periodEchoMatches(body.period, period) || !filterEchoMatches(body.filters, purposes, filters)) throw new RunActivityClientError('invalid_response');
   return body;
 }
 

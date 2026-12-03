@@ -389,15 +389,21 @@ def test_not_connected_connected_and_sanitized_503_contracts(client, application
     with TestClient(application) as connected_client:
         response = connected_client.get(
             "/api/v1/reporting/unit-test-time",
-            params=[("period", "today"), ("purpose", "production")],
+            params=[
+                ("period", "custom"),
+                ("start_date", "2026-11-01"),
+                ("end_date", "2026-11-13"),
+                ("purpose", "production"),
+            ],
         )
     assert response.status_code == 200
     result = UnitTestTimeConnectedResponse.model_validate(response.json())
-    assert result.period.key == "today"
+    assert result.period.key == "custom"
+    assert result.period.end_date.isoformat() == "2026-11-13"
     assert result.filters.purpose == ["production"]
     assert result.units[0].main_board_serial == "DEMO-UNIT-001"
     assert result.finished.model_dump() == {"passed": 2, "unrecoverable": 0}
-    assert fake.calls[0][0].period == "today"
+    assert fake.calls[0][0].period == "custom"
 
     application.dependency_overrides[get_reporting_access] = lambda: ReportingAccess(
         FakeRepository(error=ReportingError("query_timeout")), "verified"
@@ -461,4 +467,5 @@ def test_default_query_matches_last_30_days_production():
     assert query.period == "last_30_days"
     assert query.purposes == ("production",)
     boundaries = compute_channel_activity_boundaries(EXTRACTED_AT)
-    assert boundaries.periods[query.period].start_utc == START
+    assert boundaries.periods[query.period].start_utc == datetime(2026, 10, 15, 7, tzinfo=UTC)
+    assert boundaries.periods[query.period].end_utc == EXTRACTED_AT

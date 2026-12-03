@@ -231,6 +231,24 @@ def test_failure_rate_connected_contract_and_repeated_purposes(application):
     assert boundaries.extracted_at_utc == EXTRACTED_AT
 
 
+def test_failure_rate_adds_custom_period_when_dates_are_given(application):
+    result = metrics()
+    result = result.model_copy(update={"periods": result.periods | {"custom": counts(9)}})
+    fake = FakeFailureRateRepository(result)
+    application.dependency_overrides[get_reporting_access] = lambda: ReportingAccess(
+        fake, "verified"
+    )
+    application.dependency_overrides[get_extracted_at_utc] = lambda: EXTRACTED_AT
+    with TestClient(application) as client:
+        response = client.get(
+            "/api/v1/reporting/failure-rate",
+            params={"start_date": "2026-11-01", "end_date": "2026-11-02"},
+        )
+    assert response.status_code == 200
+    assert response.json()["periods"]["custom"]["start_date"] == "2026-11-01"
+    assert response.json()["periods"]["custom"]["end_date"] == "2026-11-02"
+
+
 def test_failure_rate_failure_is_exact_sanitized_503(application):
     fake = FakeFailureRateRepository(error=ReportingError("query_timeout"))
     application.dependency_overrides[get_reporting_access] = lambda: ReportingAccess(

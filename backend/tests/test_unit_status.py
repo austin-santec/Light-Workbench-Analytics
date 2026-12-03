@@ -297,8 +297,8 @@ def test_period_and_purpose_are_bound_and_defaulted():
     assert query.period == "last_30_days"
     params = _cohort_params(query, boundaries.periods[query.period])
     assert params[:2] == (
-        datetime(2026, 10, 14, 7, tzinfo=UTC),
-        datetime(2026, 11, 13, 8, tzinfo=UTC),
+        datetime(2026, 10, 15, 7, tzinfo=UTC),
+        EXTRACTED_AT,
     )
     assert params[2:] == ("production",) * 4
     mixed = UnitStatusQuery(purposes=("production", "engineering"))
@@ -415,11 +415,17 @@ def test_disabled_connected_and_sanitized_503_contracts(client, application):
     with TestClient(application) as connected_client:
         response = connected_client.get(
             "/api/v1/reporting/unit-status",
-            params=[("period", "today"), ("purpose", "production")],
+            params=[
+                ("period", "custom"),
+                ("start_date", "2026-11-01"),
+                ("end_date", "2026-11-13"),
+                ("purpose", "production"),
+            ],
         )
     assert response.status_code == 200
     result = UnitStatusConnectedResponse.model_validate(response.json())
-    assert result.period.key == "today"
+    assert result.period.key == "custom"
+    assert result.period.start_date.isoformat() == "2026-11-01"
     assert result.filters.purpose == ["production"]
     assert result.counts.failing_no_measured_recovery == 1
     assert result.units[0].main_board_serial == "DEMO-UNIT-020"

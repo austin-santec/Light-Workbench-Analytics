@@ -782,6 +782,18 @@ def _window_parameters(windows: tuple) -> tuple:
     )
 
 
+def _repeated_custom_boundaries(
+    boundaries: ChannelActivityBoundaries,
+) -> ChannelActivityBoundaries:
+    custom = boundaries.periods["custom"]
+    return ChannelActivityBoundaries(
+        extracted_at_utc=boundaries.extracted_at_utc,
+        periods={key: custom for key in PERIOD_KEYS},
+        daily=boundaries.daily,
+        filter_options=boundaries.filter_options,
+    )
+
+
 def build_channel_activity_queries(
     query: ChannelActivityQuery, boundaries: ChannelActivityBoundaries
 ) -> tuple[tuple[str, tuple], tuple[str, tuple]]:
@@ -1802,7 +1814,15 @@ class SqlServerReportingRepository:
             self._preflight(cursor)
             period_rows = cursor.execute(*period_query).fetchmany(len(PERIOD_KEYS) + 1)
             daily_rows = cursor.execute(*daily_query).fetchmany(32)
-            return summarize_channel_activity(period_rows, daily_rows)
+            result = summarize_channel_activity(period_rows, daily_rows)
+            if "custom" in boundaries.periods:
+                custom_query, _ = build_channel_activity_queries(
+                    query, _repeated_custom_boundaries(boundaries)
+                )
+                custom_rows = cursor.execute(*custom_query).fetchmany(len(PERIOD_KEYS) + 1)
+                custom = _channel_activity_counts(custom_rows, len(PERIOD_KEYS))[0]
+                result = result.model_copy(update={"periods": result.periods | {"custom": custom}})
+            return result
 
     def get_failure_rate(
         self, query: ChannelActivityQuery, boundaries: ChannelActivityBoundaries
@@ -1821,7 +1841,28 @@ class SqlServerReportingRepository:
                 or len(daily_rows) > 31 * FAILURE_RATE_RUN_CAP
             ):
                 raise ReportingError("schema_incompatible")
-            return summarize_failure_rate(period_rows, daily_rows, limit_rows)
+            result = summarize_failure_rate(period_rows, daily_rows, limit_rows)
+            if "custom" in boundaries.periods:
+                custom_period, _, custom_limits = build_failure_rate_queries(
+                    query, _repeated_custom_boundaries(boundaries)
+                )
+                custom_rows = cursor.execute(*custom_period).fetchmany(
+                    len(PERIOD_KEYS) * FAILURE_RATE_RUN_CAP + 1
+                )
+                custom_limit_rows = cursor.execute(*custom_limits).fetchmany(
+                    FAILURE_RATE_RUN_CAP + 1
+                )
+                if len(custom_rows) > len(PERIOD_KEYS) * FAILURE_RATE_RUN_CAP:
+                    raise ReportingError("schema_incompatible")
+                validated, custom_incomplete = _validated_failure_limits(custom_limit_rows)
+                custom = _summarize_failure_rows(custom_rows, len(PERIOD_KEYS), validated)[0]
+                result = result.model_copy(
+                    update={
+                        "periods": result.periods | {"custom": custom},
+                        "incomplete": result.incomplete or custom_incomplete,
+                    }
+                )
+            return result
 
     def get_channel_failures(
         self, query: ChannelFailuresQuery, boundaries: ChannelActivityBoundaries
@@ -1893,7 +1934,7 @@ class SqlServerReportingRepository:
         self, query: FilterOptionsQuery, boundaries: ChannelActivityBoundaries
     ) -> FilterOptionsMetrics:
         query = FilterOptionsQuery.model_validate(query.model_dump())
-        sql, params = build_filter_options_query(query, boundaries.periods["last_30_days"])
+        sql, params = build_filter_options_query(query, boundaries.filter_options)
         with self._adapter.cursor() as cursor:
             self._preflight(cursor)
             row_cap = 4 * (FILTER_OPTION_CAP + 1) + OPERATOR_OPTION_CAP + 1
@@ -1912,7 +1953,17 @@ class SqlServerReportingRepository:
                 len(PERIOD_KEYS) * len(ATTRIBUTION_KEYS) + 1
             )
             daily_rows = cursor.execute(*daily_query).fetchmany(31 * len(ATTRIBUTION_KEYS) + 1)
-            return summarize_replacement_activity(period_rows, daily_rows)
+            result = summarize_replacement_activity(period_rows, daily_rows)
+            if "custom" in boundaries.periods:
+                custom_query, _ = build_replacement_activity_queries(
+                    query, _repeated_custom_boundaries(boundaries)
+                )
+                custom_rows = cursor.execute(*custom_query).fetchmany(
+                    len(PERIOD_KEYS) * len(ATTRIBUTION_KEYS) + 1
+                )
+                custom = _replacement_activity_counts(custom_rows, len(PERIOD_KEYS))[0]
+                result = result.model_copy(update={"periods": result.periods | {"custom": custom}})
+            return result
 
     def get_unit_status(
         self, query: UnitStatusQuery, boundaries: ChannelActivityBoundaries

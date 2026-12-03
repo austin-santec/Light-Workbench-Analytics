@@ -1,5 +1,6 @@
 """Transport models, deliberately independent of frontend presentation contracts."""
 
+import re
 from datetime import UTC, date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
@@ -30,6 +31,40 @@ OperatorFilter = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
 ]
+PeriodKey = Literal["today", "yesterday", "this_week", "last_30_days", "custom"]
+
+
+class PeriodDateQueryParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    start_date: date | None = None
+    end_date: date | None = None
+
+    @field_validator("start_date", "end_date", mode="before")
+    @classmethod
+    def strict_iso_date(cls, value: object) -> object:
+        if value is not None and (
+            not isinstance(value, str) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) is None
+        ):
+            raise ValueError("Date must use YYYY-MM-DD")
+        return value
+
+    @model_validator(mode="after")
+    def paired_dates(self) -> Self:
+        if (self.start_date is None) != (self.end_date is None):
+            raise ValueError("Both start_date and end_date are required together")
+        return self
+
+
+class SelectedPeriodQueryParams(PeriodDateQueryParams):
+    period: PeriodKey = "last_30_days"
+
+    @model_validator(mode="after")
+    def dates_match_period(self) -> Self:
+        has_dates = self.start_date is not None and self.end_date is not None
+        if (self.period == "custom") != has_dates:
+            raise ValueError("Dates must be set if and only if period is custom")
+        return self
 
 
 class HealthResponse(BaseModel):
@@ -125,23 +160,21 @@ class ReportingFilterQueryParams(BaseModel):
     operator: OperatorFilter | None = None
 
 
-class ChannelActivityQueryParams(ReportingFilterQueryParams):
+class ChannelActivityQueryParams(ReportingFilterQueryParams, PeriodDateQueryParams):
     purpose: list[RunPurpose] = Field(default_factory=lambda: [RunPurpose.PRODUCTION])
 
 
-class ReplacementActivityQueryParams(BaseModel):
+class ReplacementActivityQueryParams(PeriodDateQueryParams):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     switch_model: str | None = None
 
 
-class UnitStatusQueryParams(ReportingFilterQueryParams):
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] = "last_30_days"
+class UnitStatusQueryParams(ReportingFilterQueryParams, SelectedPeriodQueryParams):
     purpose: list[RunPurpose] = Field(default_factory=lambda: [RunPurpose.PRODUCTION])
 
 
-class UnitTestTimeQueryParams(ReportingFilterQueryParams):
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] = "last_30_days"
+class UnitTestTimeQueryParams(ReportingFilterQueryParams, SelectedPeriodQueryParams):
     purpose: list[RunPurpose] = Field(default_factory=lambda: [RunPurpose.PRODUCTION])
 
 
@@ -161,28 +194,23 @@ class UnitOutcomesWeeklyQueryParams(ReportingFilterQueryParams):
     purpose: list[RunPurpose] = Field(default_factory=lambda: [RunPurpose.PRODUCTION])
 
 
-class RecommendationUsageQueryParams(ReportingFilterQueryParams):
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] = "last_30_days"
+class RecommendationUsageQueryParams(ReportingFilterQueryParams, SelectedPeriodQueryParams):
     purpose: list[RunPurpose] = Field(default_factory=lambda: [RunPurpose.PRODUCTION])
 
 
-class StationSummaryQueryParams(ReportingFilterQueryParams):
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] = "last_30_days"
+class StationSummaryQueryParams(ReportingFilterQueryParams, SelectedPeriodQueryParams):
     purpose: list[RunPurpose] = Field(default_factory=lambda: [RunPurpose.PRODUCTION])
 
 
-class ChannelFailuresQueryParams(ReportingFilterQueryParams):
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] = "last_30_days"
+class ChannelFailuresQueryParams(ReportingFilterQueryParams, SelectedPeriodQueryParams):
     purpose: list[RunPurpose] = Field(default_factory=lambda: [RunPurpose.PRODUCTION])
 
 
-class FailureConcentrationQueryParams(ReportingFilterQueryParams):
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] = "last_30_days"
+class FailureConcentrationQueryParams(ReportingFilterQueryParams, SelectedPeriodQueryParams):
     purpose: list[RunPurpose] = Field(default_factory=lambda: [RunPurpose.PRODUCTION])
 
 
-class FailureWavelengthsQueryParams(ReportingFilterQueryParams):
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] = "last_30_days"
+class FailureWavelengthsQueryParams(ReportingFilterQueryParams, SelectedPeriodQueryParams):
     purpose: list[RunPurpose] = Field(default_factory=lambda: [RunPurpose.PRODUCTION])
 
 
@@ -363,9 +391,16 @@ class ChannelActivityCountsResponse(BaseModel):
 
 
 class ChannelActivityPeriodResponse(ChannelActivityCountsResponse):
+    model_config = ConfigDict(extra="forbid")
+
     start_utc: AwareDatetime
     end_utc: AwareDatetime
     partial: bool
+
+
+class CustomChannelActivityPeriodResponse(ChannelActivityPeriodResponse):
+    start_date: date
+    end_date: date
 
 
 class ChannelActivityDayResponse(ChannelActivityPeriodResponse):
@@ -379,8 +414,8 @@ class ChannelActivityConnectedResponse(BaseModel):
     timezone: Literal["America/Los_Angeles"] = "America/Los_Angeles"
     filters: ChannelActivityFilters
     periods: dict[
-        Literal["today", "yesterday", "this_week", "last_30_days"],
-        ChannelActivityPeriodResponse,
+        PeriodKey,
+        ChannelActivityPeriodResponse | CustomChannelActivityPeriodResponse,
     ]
     daily: list[ChannelActivityDayResponse]
     incomplete: bool
@@ -394,9 +429,16 @@ class FailureRateCountsResponse(BaseModel):
 
 
 class FailureRatePeriodResponse(FailureRateCountsResponse):
+    model_config = ConfigDict(extra="forbid")
+
     start_utc: AwareDatetime
     end_utc: AwareDatetime
     partial: bool
+
+
+class CustomFailureRatePeriodResponse(FailureRatePeriodResponse):
+    start_date: date
+    end_date: date
 
 
 class FailureRateDayResponse(FailureRatePeriodResponse):
@@ -411,8 +453,8 @@ class FailureRateConnectedResponse(BaseModel):
     filters: ChannelActivityFilters
     classification_rule: Literal["strict >, run limit snapshot"] = "strict >, run limit snapshot"
     periods: dict[
-        Literal["today", "yesterday", "this_week", "last_30_days"],
-        FailureRatePeriodResponse,
+        PeriodKey,
+        FailureRatePeriodResponse | CustomFailureRatePeriodResponse,
     ]
     daily: list[FailureRateDayResponse]
     incomplete: bool
@@ -432,6 +474,8 @@ class ReplacementActivityCountsResponse(BaseModel):
 
 
 class ReplacementActivityPeriodResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     start_utc: AwareDatetime
     end_utc: AwareDatetime
     partial: bool
@@ -439,6 +483,11 @@ class ReplacementActivityPeriodResponse(BaseModel):
         Literal["all", "production", "engineering", "training", "calibration", "unattributed"],
         ReplacementActivityCountsResponse,
     ]
+
+
+class CustomReplacementActivityPeriodResponse(ReplacementActivityPeriodResponse):
+    start_date: date
+    end_date: date
 
 
 class ReplacementActivityDayResponse(ReplacementActivityPeriodResponse):
@@ -452,8 +501,8 @@ class ReplacementActivityConnectedResponse(BaseModel):
     timezone: Literal["America/Los_Angeles"] = "America/Los_Angeles"
     filters: ReplacementActivityFilters
     periods: dict[
-        Literal["today", "yesterday", "this_week", "last_30_days"],
-        ReplacementActivityPeriodResponse,
+        PeriodKey,
+        ReplacementActivityPeriodResponse | CustomReplacementActivityPeriodResponse,
     ]
     daily: list[ReplacementActivityDayResponse]
     administrative_exclusions: int = Field(ge=0)
@@ -461,10 +510,27 @@ class ReplacementActivityConnectedResponse(BaseModel):
 
 
 class UnitStatusPeriodResponse(BaseModel):
-    key: Literal["today", "yesterday", "this_week", "last_30_days"]
+    model_config = ConfigDict(extra="forbid")
+
+    key: PeriodKey
     start_utc: AwareDatetime
     end_utc: AwareDatetime
     partial: bool
+    start_date: date | None = None
+    end_date: date | None = None
+
+    @model_validator(mode="after")
+    def valid_period(self) -> Self:
+        has_dates = self.start_date is not None and self.end_date is not None
+        if (self.key == "custom") != has_dates:
+            raise ValueError("Dates must be set if and only if key is custom")
+        if self.start_utc > self.end_utc:
+            raise ValueError("Period start must not follow period end")
+        if self.start_utc == self.end_utc and not (
+            self.partial and (self.key == "today" or self.start_date == self.end_date)
+        ):
+            raise ValueError("Only a partial today period may have zero width")
+        return self
 
 
 class UnitStatusFilters(ChannelActivityFilters):
@@ -545,13 +611,8 @@ class UnitStatusConnectedResponse(BaseModel):
     incomplete: bool
 
 
-class UnitTestTimePeriodResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    key: Literal["today", "yesterday", "this_week", "last_30_days"]
-    start_utc: AwareDatetime
-    end_utc: AwareDatetime
-    partial: bool
+class UnitTestTimePeriodResponse(UnitStatusPeriodResponse):
+    pass
 
 
 class UnitTestTimeFilters(ChannelActivityFilters):
@@ -1095,11 +1156,19 @@ class ReportingFailureResponse(BaseModel):
     code: str
 
 
-class UnitSearchQueryParams(BaseModel):
+class UnitSearchQueryParams(PeriodDateQueryParams):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     q: str | None = None
-    period: Literal["today", "yesterday", "this_week", "last_30_days"] | None = None
+    period: PeriodKey | None = None
+
+    @model_validator(mode="after")
+    def dates_match_optional_period(self) -> Self:
+        has_dates = self.start_date is not None and self.end_date is not None
+        if (self.period == "custom") != has_dates:
+            raise ValueError("Dates must be set if and only if period is custom")
+        return self
+
     purpose: list[RunPurpose] | None = None
     switch_model: str | None = None
     wavelength_mode: Literal["SM", "MM"] | None = None

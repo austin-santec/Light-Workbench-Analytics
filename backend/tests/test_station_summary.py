@@ -252,12 +252,19 @@ def test_connected_contract_and_purposes(application):
     with TestClient(application) as client:
         response = client.get(
             "/api/v1/reporting/station-summary",
-            params=[("purpose", "production"), ("purpose", "engineering")],
+            params=[
+                ("period", "custom"),
+                ("start_date", "2026-11-01"),
+                ("end_date", "2026-11-02"),
+                ("purpose", "production"),
+                ("purpose", "engineering"),
+            ],
         )
     assert response.status_code == 200
     body = response.json()
     result = StationSummaryConnectedResponse.model_validate(body)
-    assert result.period.key == "last_30_days"
+    assert result.period.key == "custom"
+    assert result.period.start_date.isoformat() == "2026-11-01"
     assert result.filters.purpose == ["production", "engineering"]
     assert [s.station_number for s in result.stations] == [1, 2, None]
     assert body["stations"][1]["seconds_per_channel"] == {"median": "20.0000", "n": 1}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { CustomPeriod } from '../lib/api/period';
 import { css } from '../lib/css';
 import { SegmentedControl } from './SegmentedControl';
 import { RunActivityClientError } from '../lib/api/runActivity';
@@ -8,12 +9,13 @@ import {
   type ReplacementPeriodKey,
 } from '../lib/api/replacementActivity';
 
-export type LiveReplacementRange = 'today' | 'yesterday' | 'week' | 'month';
+export type LiveReplacementRange = 'today' | 'yesterday' | 'week' | 'month' | 'custom';
 const RANGE_OPTIONS = [
   { value: 'today', label: 'Today' }, { value: 'yesterday', label: 'Yesterday' },
   { value: 'week', label: 'This week' }, { value: 'month', label: 'Last 30 days' },
+  { value: 'custom', label: 'Custom' },
 ] as const;
-const PERIOD: Record<LiveReplacementRange, ReplacementPeriodKey> = { today: 'today', yesterday: 'yesterday', week: 'this_week', month: 'last_30_days' };
+const PERIOD: Record<Exclude<LiveReplacementRange, 'custom'>, ReplacementPeriodKey> = { today: 'today', yesterday: 'yesterday', week: 'this_week', month: 'last_30_days' };
 const BUCKETS = [
   ['production', 'Production'], ['engineering', 'Engineering'], ['training', 'Training'],
   ['calibration', 'Calibration'], ['unattributed', 'Unattributed'],
@@ -47,7 +49,8 @@ function Metric({ label, value, detail }: { label: string; value: string; detail
 }
 
 function Connected({ data, range }: { data: ReplacementActivityConnectedResponse; range: LiveReplacementRange }) {
-  const period = data.periods[PERIOD[range]];
+  const period = range === 'custom' ? data.periods.custom : data.periods[PERIOD[range]];
+  if (!period) return <Status>Loading live test data…</Status>;
   const all = period.by_attribution.all;
   const production = period.by_attribution.production;
   const maximum = Math.max(1, ...data.daily.map(day => day.by_attribution.all.events));
@@ -77,16 +80,21 @@ function Connected({ data, range }: { data: ReplacementActivityConnectedResponse
   </div>;
 }
 
-export function LiveReplacementActivityPanel({ range, onRangeChange, switchModel = null }: { range: LiveReplacementRange; onRangeChange: (range: LiveReplacementRange) => void; switchModel?: string | null }) {
+export function LiveReplacementActivityPanel({ range, onRangeChange, switchModel = null, custom = null }: { range: LiveReplacementRange; onRangeChange: (range: LiveReplacementRange) => void; switchModel?: string | null; custom?: CustomPeriod | null }) {
+  // Custom dates are requested only while the Custom range is selected.
+  const startDate = range === 'custom' && custom ? custom.start_date : null;
+  const endDate = range === 'custom' && custom ? custom.end_date : null;
   const [refresh, setRefresh] = useState(0);
   const [state, setState] = useState<State>({ kind: 'loading' });
   useEffect(() => {
     const controller = new AbortController();
-    loadReplacementActivity(switchModel, controller.signal)
+    loadReplacementActivity(switchModel, controller.signal, startDate !== null && endDate !== null ? { start_date: startDate, end_date: endDate } : null)
       .then(result => setState(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'not_connected' }))
       .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setState(statusFor(error)); });
     return () => controller.abort();
-  }, [refresh, switchModel]);
+  }, [endDate, refresh, startDate, switchModel]);
+  const matches = (data: ReplacementActivityConnectedResponse) => data.filters.switch_model === switchModel
+    && (data.periods.custom?.start_date ?? null) === startDate && (data.periods.custom?.end_date ?? null) === endDate;
   const refreshPanel = () => {
     setState({ kind: 'loading' });
     setRefresh(value => value + 1);
@@ -109,7 +117,7 @@ export function LiveReplacementActivityPanel({ range, onRangeChange, switchModel
     {state.kind === 'database_error' && <Status>Database check failed (<code>{state.code}</code>)</Status>}
     {state.kind === 'invalid_response' && <Status>The backend returned an unexpected response.</Status>}
     {state.kind === 'request_failed' && <Status>Live replacement activity could not be loaded.</Status>}
-    {state.kind === 'connected' && state.data.filters.switch_model !== switchModel && <Status>Loading live test data…</Status>}
-    {state.kind === 'connected' && state.data.filters.switch_model === switchModel && <Connected data={state.data} range={range} />}
+    {state.kind === 'connected' && !matches(state.data) && <Status>Loading live test data…</Status>}
+    {state.kind === 'connected' && matches(state.data) && <Connected data={state.data} range={range} />}
   </section>;
 }

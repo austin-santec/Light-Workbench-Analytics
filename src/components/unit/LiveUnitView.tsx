@@ -24,6 +24,8 @@ import { loadFilterOptions, type FilterOptionsConnectedResponse } from '../../li
 import { filtersKey, NO_FILTERS, type ReportFilters } from '../../lib/api/reportFilters';
 import type { LiveWavelength, Purpose } from '../../types';
 import { SegmentedControl } from '../SegmentedControl';
+import { CustomRangeInputs } from '../CustomRangeInputs';
+import { defaultCustomRange, type CustomPeriod, type PeriodRequest } from '../../lib/api/period';
 
 type AsyncState<T> =
   | { kind: 'idle' }
@@ -34,9 +36,11 @@ type AsyncState<T> =
 
 interface KeyedState<T> { key: number | null; state: AsyncState<T> }
 
-const SEARCH_PERIOD_CHOICES: { value: UnitSearchPeriodKey | ''; label: string }[] = [
+type SearchPeriodChoice = UnitSearchPeriodKey | '' | 'custom';
+const SEARCH_PERIOD_CHOICES: { value: SearchPeriodChoice; label: string }[] = [
   { value: '', label: 'Any time' }, { value: 'last_30_days', label: 'Last 30 days' }, { value: 'this_week', label: 'This week' },
   { value: 'yesterday', label: 'Yesterday' }, { value: 'today', label: 'Today' },
+  { value: 'custom', label: 'Custom range' },
 ];
 const SEARCH_PURPOSE_CHOICES = [
   { key: 'any', label: 'All purposes', purposes: null },
@@ -395,7 +399,10 @@ function UnitNotFound({ message, onBack }: { message: string; onBack: () => void
 export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
   const [query, setQuery] = useState(route.serial ?? '');
   const [searchSnapshot, setSearchSnapshot] = useState<{ key: string; state: AsyncState<UnitSearchConnectedResponse> }>({ key: '', state: { kind: 'idle' } });
-  const [period, setPeriod] = useState<UnitSearchPeriodKey | null>(null);
+  const [periodChoice, setPeriodChoice] = useState<SearchPeriodChoice>('');
+  const [customRange, setCustomRange] = useState<CustomPeriod>(defaultCustomRange);
+  const period = useMemo<PeriodRequest | null>(() => periodChoice === 'custom' ? customRange : periodChoice || null, [customRange, periodChoice]);
+  const periodKey = periodChoice === 'custom' ? `custom:${customRange.start_date}:${customRange.end_date}` : periodChoice;
   const [purposeKey, setPurposeKey] = useState<SearchPurposeKey>('any');
   const [filters, setFilters] = useState<ReportFilters>(NO_FILTERS);
   const [filterOptions, setFilterOptions] = useState<FilterOptionsConnectedResponse | null>(null);
@@ -404,12 +411,12 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
   const filtersActive = unitSearchFiltersActive(search);
   const trimmedQuery = query.trim();
   const searchRunnable = trimmedQuery.length >= 2 || (trimmedQuery.length === 0 && filtersActive);
-  const searchKey = `${trimmedQuery.toLocaleLowerCase()}|${period ?? ''}|${purposeKey}|${filtersKey(filters)}`;
+  const searchKey = `${trimmedQuery.toLocaleLowerCase()}|${periodKey}|${purposeKey}|${filtersKey(filters)}`;
   const searchState: AsyncState<UnitSearchConnectedResponse> = !searchRunnable
     ? { kind: 'idle' }
     : searchSnapshot.key === searchKey ? searchSnapshot.state : { kind: 'loading' };
   const setFilter = <K extends keyof ReportFilters>(key: K, value: ReportFilters[K]) => setFilters(current => ({ ...current, [key]: value }));
-  const clearFilters = () => { setPeriod(null); setPurposeKey('any'); setFilters(NO_FILTERS); };
+  const clearFilters = () => { setPeriodChoice(''); setPurposeKey('any'); setFilters(NO_FILTERS); };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -514,7 +521,8 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
     </div>
     <div className="live-unit-source"><LiveBadge /><span id="live-unit-search-help">Searches the connected read-only test database. Timestamps display locally; hover or focus them for UTC.</span></div>
     {filterOptions && <div className="live-unit-filters" role="group" aria-label="Unit search filters">
-      <label title="Period"><select aria-label="Period filter" value={period ?? ''} onChange={event => setPeriod(SEARCH_PERIOD_CHOICES.find(item => item.value === event.target.value)?.value || null)}>{SEARCH_PERIOD_CHOICES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
+      <label title="Period"><select aria-label="Period filter" value={periodChoice} onChange={event => setPeriodChoice(SEARCH_PERIOD_CHOICES.find(item => item.value === event.target.value)?.value ?? '')}>{SEARCH_PERIOD_CHOICES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
+      {periodChoice === 'custom' && <CustomRangeInputs idPrefix="unit-search-range" value={customRange} onChange={setCustomRange} />}
       <label title="Run purpose"><select aria-label="Run purpose filter" value={purposeKey} onChange={event => setPurposeKey(SEARCH_PURPOSE_CHOICES.find(item => item.key === event.target.value)?.key ?? 'any')}>{SEARCH_PURPOSE_CHOICES.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label>
       <label title="Model"><select aria-label="Model filter" value={filters.switch_model ?? ''} onChange={event => setFilter('switch_model', event.target.value || null)}><option value="">All models</option>{filterOptions.switch_models.map(model => <option key={model} value={model}>{model}</option>)}</select></label>
       <label title="Mode"><select aria-label="Mode filter" value={filters.wavelength_mode ?? ''} onChange={event => setFilter('wavelength_mode', event.target.value === 'SM' || event.target.value === 'MM' ? event.target.value : null)}><option value="">SM + MM</option>{filterOptions.wavelength_modes.map(mode => <option key={mode} value={mode}>{mode}</option>)}</select></label>

@@ -367,7 +367,12 @@ def test_not_connected_connected_validation_and_sanitized_503(client, applicatio
     with TestClient(application) as connected:
         response = connected.get(
             "/api/v1/reporting/failure-kpis",
-            params=[("period", "today"), ("purpose", "production")],
+            params=[
+                ("period", "custom"),
+                ("start_date", "2026-11-01"),
+                ("end_date", "2026-11-13"),
+                ("purpose", "production"),
+            ],
         )
         for params in (
             {"unexpected": "DEMO"},
@@ -377,9 +382,12 @@ def test_not_connected_connected_validation_and_sanitized_503(client, applicatio
             assert connected.get("/api/v1/reporting/failure-kpis", params=params).status_code == 422
     assert response.status_code == 200
     body = FailureKpisConnectedResponse.model_validate(response.json())
-    assert body.period.key == "today" and body.filters.purpose == ["production"]
+    assert body.period.key == "custom" and body.filters.purpose == ["production"]
+    assert body.period.end_date.isoformat() == "2026-11-13"
     assert body.units.replaced_channels == 3 and body.retest.retested_run_channels == 41
-    assert fake.calls[0][0] == FailureKpisQuery(period="today")
+    assert fake.calls[0][0] == FailureKpisQuery(
+        period="custom", start_date="2026-11-01", end_date="2026-11-13"
+    )
 
     application.dependency_overrides[get_reporting_access] = lambda: ReportingAccess(
         FakeRepository(error=ReportingError("query_timeout")), "verified"

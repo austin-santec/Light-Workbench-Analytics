@@ -333,7 +333,9 @@ def test_connected_contract_period_filters_and_order(application):
         response = client.get(
             "/api/v1/reporting/failure-concentration",
             params=[
-                ("period", "yesterday"),
+                ("period", "custom"),
+                ("start_date", "2026-11-01"),
+                ("end_date", "2026-11-02"),
                 ("purpose", "production"),
                 ("purpose", "engineering"),
                 ("switch_model", "DEMO-MODEL-A"),
@@ -345,7 +347,8 @@ def test_connected_contract_period_filters_and_order(application):
         )
     assert response.status_code == 200
     result = FailureConcentrationConnectedResponse.model_validate(response.json())
-    assert result.period.key == "yesterday" and result.period.partial is False
+    assert result.period.key == "custom" and result.period.partial is False
+    assert result.period.start_date.isoformat() == "2026-11-01"
     assert result.filters.model_dump(mode="json") == {
         "purpose": ["production", "engineering"],
         "switch_model": "DEMO-MODEL-A",
@@ -361,7 +364,7 @@ def test_connected_contract_period_filters_and_order(application):
     ]
     assert result.totals.failed == 3 and result.runs == 4
     query, _ = fake.calls[0]
-    assert query.period == "yesterday" and query.station == 2
+    assert query.period == "custom" and query.station == 2
 
 
 @pytest.mark.parametrize(

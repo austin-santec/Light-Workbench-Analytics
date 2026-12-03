@@ -871,7 +871,9 @@ def test_filter_only_search_echoes_full_filter_and_shared_pacific_period(applica
     )
     application.dependency_overrides[get_extracted_at_utc] = lambda: extracted_at
     params = [
-        ("period", "this_week"),
+        ("period", "custom"),
+        ("start_date", "2026-11-01"),
+        ("end_date", "2026-11-02"),
         ("purpose", "production"),
         ("purpose", "engineering"),
         ("switch_model", "OSX-150"),
@@ -887,10 +889,12 @@ def test_filter_only_search_echoes_full_filter_and_shared_pacific_period(applica
         "data_source": "test_database",
         "tls": "verified",
         "period": {
-            "key": "this_week",
-            "start_utc": "2026-11-23T08:00:00Z",
-            "end_utc": "2026-11-25T20:15:30.123000Z",
-            "partial": True,
+            "key": "custom",
+            "start_utc": "2026-11-01T07:00:00Z",
+            "end_utc": "2026-11-03T08:00:00Z",
+            "partial": False,
+            "start_date": "2026-11-01",
+            "end_date": "2026-11-02",
         },
         "filters": {
             "purpose": ["production", "engineering"],
@@ -904,7 +908,9 @@ def test_filter_only_search_echoes_full_filter_and_shared_pacific_period(applica
         "has_more": False,
     }
     assert repository.search_query == UnitSearchQuery(
-        period="this_week",
+        period="custom",
+        start_date="2026-11-01",
+        end_date="2026-11-02",
         purposes=("production", "engineering"),
         switch_model="OSX-150",
         wavelength_mode="SM",
@@ -913,9 +919,9 @@ def test_filter_only_search_echoes_full_filter_and_shared_pacific_period(applica
         operator="DEMO-OPERATOR-A",
     )
     assert repository.search_window == ActivityWindow(
-        start_utc=datetime(2026, 11, 23, 8, tzinfo=UTC),
-        end_utc=datetime(2026, 11, 25, 20, 15, 30, 123000, tzinfo=UTC),
-        partial=True,
+        start_utc=datetime(2026, 11, 1, 7, tzinfo=UTC),
+        end_utc=datetime(2026, 11, 3, 8, tzinfo=UTC),
+        partial=False,
     )
 
 

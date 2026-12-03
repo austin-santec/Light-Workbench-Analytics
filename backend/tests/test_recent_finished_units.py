@@ -306,11 +306,17 @@ def test_not_connected_connected_rejected_params_and_sanitized_503(client, appli
     application.dependency_overrides[get_extracted_at_utc] = lambda: BASE
     with TestClient(application) as connected:
         response = connected.get(
-            "/api/v1/reporting/recent-finished-units", params={"period": "today"}
+            "/api/v1/reporting/recent-finished-units",
+            params={
+                "period": "custom",
+                "start_date": "2026-11-01",
+                "end_date": "2026-11-13",
+            },
         )
     assert response.status_code == 200
     assert response.json()["units"][0]["worst_il_db"] == "2.4000"
-    assert fake.calls[0][0].period == "today"
+    assert response.json()["period"]["start_date"] == "2026-11-01"
+    assert fake.calls[0][0].period == "custom"
     for params in (
         {"period": "all_time"},
         {"unexpected": "DEMO"},

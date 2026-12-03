@@ -11,7 +11,6 @@ from app import __version__
 from app.reporting.adapter import ReportingError, SqlServerAdapter
 from app.reporting.channel_activity import (
     PACIFIC_TIMEZONE_NAME,
-    PERIOD_KEYS,
     compute_channel_activity_boundaries,
     compute_weekly_outcome_boundaries,
 )
@@ -50,6 +49,9 @@ from app.schemas import (
     ChannelFailureResponse,
     ChannelFailuresConnectedResponse,
     ChannelFailuresQueryParams,
+    CustomChannelActivityPeriodResponse,
+    CustomFailureRatePeriodResponse,
+    CustomReplacementActivityPeriodResponse,
     DemoRunQuery,
     DemoRunsResponse,
     ErrorResponse,
@@ -194,6 +196,8 @@ def validated_channel_activity_query(
     try:
         return ChannelActivityQuery(
             purposes=tuple(params.purpose),
+            start_date=params.start_date,
+            end_date=params.end_date,
             **_reporting_filter_values(params, request),
         )
     except ValidationError as exc:
@@ -208,7 +212,11 @@ def validated_replacement_activity_query(
     params: Annotated[ReplacementActivityQueryParams, Query()],
 ) -> ReplacementActivityQuery:
     try:
-        return ReplacementActivityQuery(switch_model=params.switch_model)
+        return ReplacementActivityQuery(
+            switch_model=params.switch_model,
+            start_date=params.start_date,
+            end_date=params.end_date,
+        )
     except ValidationError as exc:
         errors = [
             item | {"loc": ("query", *item["loc"])}
@@ -224,6 +232,8 @@ def validated_unit_status_query(
     try:
         return UnitStatusQuery(
             period=params.period,
+            start_date=params.start_date,
+            end_date=params.end_date,
             purposes=tuple(params.purpose),
             **_reporting_filter_values(params, request),
         )
@@ -242,6 +252,8 @@ def validated_unit_test_time_query(
     try:
         return UnitTestTimeQuery(
             period=params.period,
+            start_date=params.start_date,
+            end_date=params.end_date,
             purposes=tuple(params.purpose),
             **_reporting_filter_values(params, request),
         )
@@ -260,6 +272,8 @@ def validated_recent_finished_units_query(
     try:
         return RecentFinishedUnitsQuery(
             period=params.period,
+            start_date=params.start_date,
+            end_date=params.end_date,
             purposes=tuple(params.purpose),
             **_reporting_filter_values(params, request),
         )
@@ -278,6 +292,8 @@ def validated_recent_tested_units_query(
     try:
         return RecentTestedUnitsQuery(
             period=params.period,
+            start_date=params.start_date,
+            end_date=params.end_date,
             purposes=tuple(params.purpose),
             **_reporting_filter_values(params, request),
         )
@@ -296,6 +312,8 @@ def validated_failure_kpis_query(
     try:
         return FailureKpisQuery(
             period=params.period,
+            start_date=params.start_date,
+            end_date=params.end_date,
             purposes=tuple(params.purpose),
             **_reporting_filter_values(params, request),
         )
@@ -330,6 +348,8 @@ def validated_channel_failures_query(
     try:
         return ChannelFailuresQuery(
             period=params.period,
+            start_date=params.start_date,
+            end_date=params.end_date,
             purposes=tuple(params.purpose),
             **_reporting_filter_values(params, request),
         )
@@ -348,6 +368,8 @@ def validated_failure_concentration_query(
     try:
         return FailureConcentrationQuery(
             period=params.period,
+            start_date=params.start_date,
+            end_date=params.end_date,
             purposes=tuple(params.purpose),
             **_reporting_filter_values(params, request),
         )
@@ -366,6 +388,8 @@ def validated_failure_wavelengths_query(
     try:
         return FailureWavelengthsQuery(
             period=params.period,
+            start_date=params.start_date,
+            end_date=params.end_date,
             purposes=tuple(params.purpose),
             **_reporting_filter_values(params, request),
         )
@@ -384,6 +408,8 @@ def validated_station_summary_query(
     try:
         return StationSummaryQuery(
             period=params.period,
+            start_date=params.start_date,
+            end_date=params.end_date,
             purposes=tuple(params.purpose),
             **_reporting_filter_values(params, request),
         )
@@ -402,6 +428,8 @@ def validated_recommendation_usage_query(
     try:
         return RecommendationUsageQuery(
             period=params.period,
+            start_date=params.start_date,
+            end_date=params.end_date,
             purposes=tuple(params.purpose),
             **_reporting_filter_values(params, request),
         )
@@ -441,6 +469,30 @@ def _reporting_filter_echo(query) -> dict[str, object]:
     return {"purpose": list(query.purposes), **_reporting_filter_values(query)}
 
 
+def _validated_boundaries(extracted_at: datetime, query) -> object:
+    try:
+        return compute_channel_activity_boundaries(
+            extracted_at,
+            getattr(query, "start_date", None),
+            getattr(query, "end_date", None),
+        )
+    except ValueError as exc:
+        raise RequestValidationError(
+            [{"type": "value_error", "loc": ("query",), "msg": str(exc)}]
+        ) from None
+
+
+def _selected_period_response(response_type, query, window):
+    return response_type(
+        key=query.period,
+        start_utc=window.start_utc,
+        end_utc=window.end_utc,
+        partial=window.partial,
+        start_date=query.start_date,
+        end_date=query.end_date,
+    )
+
+
 def validated_filter_options_query(
     params: Annotated[FilterOptionsQueryParams, Query()],
 ) -> FilterOptionsQuery:
@@ -462,6 +514,8 @@ def validated_unit_search_query(
         return UnitSearchQuery(
             q=params.q,
             period=params.period,
+            start_date=params.start_date,
+            end_date=params.end_date,
             purposes=None if params.purpose is None else tuple(params.purpose),
             **_reporting_filter_values(params, request),
         )
@@ -653,14 +707,14 @@ def filter_options(
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> FilterOptionsConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     """Distinct values on accepted last-30-day logical-channel activity."""
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     try:
         metrics = access.repository.get_filter_options(query, boundaries)
     except ReportingError as exc:
         return JSONResponse(status_code=503, content={"code": exc.code})
-    window = boundaries.periods["last_30_days"]
+    window = boundaries.filter_options
     return FilterOptionsConnectedResponse(
         tls=access.tls,
         extracted_at_utc=boundaries.extracted_at_utc,
@@ -693,21 +747,31 @@ def channel_activity(
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> ChannelActivityConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     """Exact accepted channel activity over Pacific calendar windows."""
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     try:
         metrics = access.repository.get_channel_activity(query, boundaries)
     except ReportingError as exc:
         return JSONResponse(status_code=503, content={"code": exc.code})
 
     periods = {}
-    for key in PERIOD_KEYS:
+    for key in boundaries.periods:
         window = boundaries.periods[key]
-        periods[key] = ChannelActivityPeriodResponse(
+        response_type = (
+            CustomChannelActivityPeriodResponse
+            if key == "custom"
+            else ChannelActivityPeriodResponse
+        )
+        periods[key] = response_type(
             start_utc=window.start_utc,
             end_utc=window.end_utc,
             partial=window.partial,
+            **(
+                {"start_date": query.start_date, "end_date": query.end_date}
+                if key == "custom"
+                else {}
+            ),
             **metrics.periods[key].model_dump(),
         )
     daily = [
@@ -743,22 +807,27 @@ def failure_rate(
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> FailureRateConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     """First-observation run-channel failure fraction over Pacific calendar windows."""
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     try:
         metrics = access.repository.get_failure_rate(query, boundaries)
     except ReportingError as exc:
         return JSONResponse(status_code=503, content={"code": exc.code})
 
     periods = {
-        key: FailureRatePeriodResponse(
+        key: (CustomFailureRatePeriodResponse if key == "custom" else FailureRatePeriodResponse)(
             start_utc=boundaries.periods[key].start_utc,
             end_utc=boundaries.periods[key].end_utc,
             partial=boundaries.periods[key].partial,
+            **(
+                {"start_date": query.start_date, "end_date": query.end_date}
+                if key == "custom"
+                else {}
+            ),
             **metrics.periods[key].model_dump(),
         )
-        for key in PERIOD_KEYS
+        for key in boundaries.periods
     }
     daily = [
         FailureRateDayResponse(
@@ -799,9 +868,9 @@ def channel_failures(
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> ChannelFailuresConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     """First-observation run-channel failures in one Pacific period, by logical channel."""
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     try:
         metrics = access.repository.get_channel_failures(query, boundaries)
     except ReportingError as exc:
@@ -810,12 +879,7 @@ def channel_failures(
     return ChannelFailuresConnectedResponse(
         tls=access.tls,
         extracted_at_utc=boundaries.extracted_at_utc,
-        period=UnitStatusPeriodResponse(
-            key=query.period,
-            start_utc=window.start_utc,
-            end_utc=window.end_utc,
-            partial=window.partial,
-        ),
+        period=_selected_period_response(UnitStatusPeriodResponse, query, window),
         filters=_reporting_filter_echo(query),
         totals=FailureRateCountsResponse(**metrics.totals.model_dump()),
         runs=metrics.runs,
@@ -837,9 +901,9 @@ def failure_concentration(
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> FailureConcentrationConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     """First-observation failures in one Pacific period, by logical channel and port."""
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     try:
         metrics = access.repository.get_failure_concentration(query, boundaries)
     except ReportingError as exc:
@@ -848,12 +912,7 @@ def failure_concentration(
     return FailureConcentrationConnectedResponse(
         tls=access.tls,
         extracted_at_utc=boundaries.extracted_at_utc,
-        period=UnitStatusPeriodResponse(
-            key=query.period,
-            start_utc=window.start_utc,
-            end_utc=window.end_utc,
-            partial=window.partial,
-        ),
+        period=_selected_period_response(UnitStatusPeriodResponse, query, window),
         filters=UnitStatusFilters(**_reporting_filter_echo(query)),
         totals=FailureRateCountsResponse(**metrics.totals.model_dump()),
         runs=metrics.runs,
@@ -878,9 +937,9 @@ def failure_kpis(
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> FailureKpisConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     """D17 outcomes and V10 retests for the selected Pacific period."""
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     try:
         metrics = access.repository.get_failure_kpis(query, boundaries)
     except ReportingError as exc:
@@ -890,12 +949,7 @@ def failure_kpis(
         tls=access.tls,
         extracted_at_utc=boundaries.extracted_at_utc,
         timezone=PACIFIC_TIMEZONE_NAME,
-        period=UnitTestTimePeriodResponse(
-            key=query.period,
-            start_utc=window.start_utc,
-            end_utc=window.end_utc,
-            partial=window.partial,
-        ),
+        period=_selected_period_response(UnitTestTimePeriodResponse, query, window),
         filters=_reporting_filter_echo(query),
         units=metrics.units.model_dump(),
         retest=metrics.retest.model_dump(),
@@ -915,9 +969,9 @@ def failure_wavelengths(
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> FailureWavelengthsConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     """First-observation failures in one Pacific period, split by wavelength side."""
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     try:
         metrics = access.repository.get_failure_wavelengths(query, boundaries)
     except ReportingError as exc:
@@ -926,12 +980,7 @@ def failure_wavelengths(
     return FailureWavelengthsConnectedResponse(
         tls=access.tls,
         extracted_at_utc=boundaries.extracted_at_utc,
-        period=UnitStatusPeriodResponse(
-            key=query.period,
-            start_utc=window.start_utc,
-            end_utc=window.end_utc,
-            partial=window.partial,
-        ),
+        period=_selected_period_response(UnitStatusPeriodResponse, query, window),
         filters=_reporting_filter_echo(query),
         pairs=[FailureWavelengthPairResponse(**pair.model_dump()) for pair in metrics.pairs],
         totals=FailureWavelengthTotalsResponse(**metrics.totals.model_dump()),
@@ -951,9 +1000,9 @@ def station_summary(
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> StationSummaryConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     """Last-30-day station-level failures, retests and elapsed seconds per channel."""
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     try:
         metrics = access.repository.get_station_summary(query, boundaries)
     except ReportingError as exc:
@@ -962,12 +1011,7 @@ def station_summary(
     return StationSummaryConnectedResponse(
         tls=access.tls,
         extracted_at_utc=boundaries.extracted_at_utc,
-        period=UnitStatusPeriodResponse(
-            key=query.period,
-            start_utc=window.start_utc,
-            end_utc=window.end_utc,
-            partial=window.partial,
-        ),
+        period=_selected_period_response(UnitStatusPeriodResponse, query, window),
         filters=_reporting_filter_echo(query),
         stations=[StationRowResponse(**station.model_dump()) for station in metrics.stations],
         totals=StationCountsResponse(**metrics.totals.model_dump()),
@@ -987,23 +1031,32 @@ def replacement_activity(
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> ReplacementActivityConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     """Recorded replacement activity over Pacific calendar windows."""
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     try:
         metrics = access.repository.get_replacement_activity(query, boundaries)
     except ReportingError as exc:
         return JSONResponse(status_code=503, content={"code": exc.code})
     periods = {
-        key: ReplacementActivityPeriodResponse(
+        key: (
+            CustomReplacementActivityPeriodResponse
+            if key == "custom"
+            else ReplacementActivityPeriodResponse
+        )(
             start_utc=boundaries.periods[key].start_utc,
             end_utc=boundaries.periods[key].end_utc,
             partial=boundaries.periods[key].partial,
+            **(
+                {"start_date": query.start_date, "end_date": query.end_date}
+                if key == "custom"
+                else {}
+            ),
             by_attribution={
                 bucket: counts.model_dump() for bucket, counts in metrics.periods[key].items()
             },
         )
-        for key in PERIOD_KEYS
+        for key in boundaries.periods
     }
     daily = [
         ReplacementActivityDayResponse(
@@ -1038,9 +1091,9 @@ def unit_status(
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> UnitStatusConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     """Current effective status for the bounded D08 assignment cohort."""
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     try:
         metrics = access.repository.get_unit_status(query, boundaries)
     except ReportingError as exc:
@@ -1050,12 +1103,7 @@ def unit_status(
         tls=access.tls,
         extracted_at_utc=boundaries.extracted_at_utc,
         timezone=PACIFIC_TIMEZONE_NAME,
-        period=UnitStatusPeriodResponse(
-            key=query.period,
-            start_utc=window.start_utc,
-            end_utc=window.end_utc,
-            partial=window.partial,
-        ),
+        period=_selected_period_response(UnitStatusPeriodResponse, query, window),
         filters=_reporting_filter_echo(query),
         counts=metrics.counts,
         units=[
@@ -1089,9 +1137,9 @@ def unit_test_time(
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> UnitTestTimeConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     """Cumulative qualifying-run time for units finished under working rule D17."""
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     try:
         metrics = access.repository.get_unit_test_time(query, boundaries)
     except ReportingError as exc:
@@ -1100,12 +1148,7 @@ def unit_test_time(
     return UnitTestTimeConnectedResponse(
         tls=access.tls,
         extracted_at_utc=boundaries.extracted_at_utc,
-        period=UnitTestTimePeriodResponse(
-            key=query.period,
-            start_utc=window.start_utc,
-            end_utc=window.end_utc,
-            partial=window.partial,
-        ),
+        period=_selected_period_response(UnitTestTimePeriodResponse, query, window),
         filters=_reporting_filter_echo(query),
         units=[asdict(unit) for unit in metrics.units],
         finished=metrics.finished.model_dump(),
@@ -1126,9 +1169,9 @@ def recent_finished_units(
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> RecentFinishedUnitsConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     """Newest D17-finished units for the selected Pacific summary period."""
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     try:
         metrics = access.repository.get_recent_finished_units(query, boundaries)
     except ReportingError as exc:
@@ -1138,12 +1181,7 @@ def recent_finished_units(
         tls=access.tls,
         extracted_at_utc=boundaries.extracted_at_utc,
         timezone=PACIFIC_TIMEZONE_NAME,
-        period=UnitTestTimePeriodResponse(
-            key=query.period,
-            start_utc=window.start_utc,
-            end_utc=window.end_utc,
-            partial=window.partial,
-        ),
+        period=_selected_period_response(UnitTestTimePeriodResponse, query, window),
         filters=_reporting_filter_echo(query),
         units=[asdict(unit) for unit in metrics.units],
         truncated=metrics.truncated,
@@ -1163,9 +1201,9 @@ def recent_tested_units(
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> RecentTestedUnitsConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     """Newest units in the selected Pacific D16 test-activity cohort."""
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     try:
         metrics = access.repository.get_recent_tested_units(query, boundaries)
     except ReportingError as exc:
@@ -1173,12 +1211,7 @@ def recent_tested_units(
     window = boundaries.periods[query.period]
     return RecentTestedUnitsConnectedResponse(
         tls=access.tls,
-        period=UnitTestTimePeriodResponse(
-            key=query.period,
-            start_utc=window.start_utc,
-            end_utc=window.end_utc,
-            partial=window.partial,
-        ),
+        period=_selected_period_response(UnitTestTimePeriodResponse, query, window),
         filters=_reporting_filter_echo(query),
         extracted_at_utc=boundaries.extracted_at_utc,
         timezone=PACIFIC_TIMEZONE_NAME,
@@ -1231,9 +1264,9 @@ def recommendation_usage(
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> RecommendationUsageConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
     """Saved-recommendation linkage and predicted-improvement aggregates."""
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     try:
         metrics = access.repository.get_recommendation_usage(query, boundaries)
     except ReportingError as exc:
@@ -1242,12 +1275,7 @@ def recommendation_usage(
     return RecommendationUsageConnectedResponse(
         tls=access.tls,
         extracted_at_utc=boundaries.extracted_at_utc,
-        period=UnitStatusPeriodResponse(
-            key=query.period,
-            start_utc=window.start_utc,
-            end_utc=window.end_utc,
-            partial=window.partial,
-        ),
+        period=_selected_period_response(UnitStatusPeriodResponse, query, window),
         filters=UnitStatusFilters(**_reporting_filter_echo(query)),
         analyses=RecommendationUsageAnalyses(
             cohort=metrics.analyses_cohort,
@@ -1280,9 +1308,9 @@ def search_units(
     access: Annotated[ReportingAccess | None, Depends(get_reporting_access)],
     extracted_at: Annotated[datetime, Depends(get_extracted_at_utc)],
 ) -> UnitSearchConnectedResponse | RunActivityNotConnectedResponse | JSONResponse:
+    boundaries = _validated_boundaries(extracted_at, query)
     if access is None:
         return RunActivityNotConnectedResponse()
-    boundaries = compute_channel_activity_boundaries(extracted_at)
     window = None if query.period is None else boundaries.periods[query.period]
     try:
         result = access.repository.search_units(query, window)
@@ -1291,12 +1319,7 @@ def search_units(
     period = (
         None
         if query.period is None or window is None
-        else UnitStatusPeriodResponse(
-            key=query.period,
-            start_utc=window.start_utc,
-            end_utc=window.end_utc,
-            partial=window.partial,
-        )
+        else _selected_period_response(UnitStatusPeriodResponse, query, window)
     )
     return UnitSearchConnectedResponse(
         tls=access.tls,

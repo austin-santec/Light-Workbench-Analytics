@@ -273,7 +273,9 @@ def test_connected_contract_period_and_filters(application):
         response = client.get(
             "/api/v1/reporting/channel-failures",
             params=[
-                ("period", "yesterday"),
+                ("period", "custom"),
+                ("start_date", "2026-11-01"),
+                ("end_date", "2026-11-02"),
                 ("purpose", "production"),
                 ("purpose", "engineering"),
                 ("wavelength_mode", "SM"),
@@ -282,13 +284,15 @@ def test_connected_contract_period_and_filters(application):
         )
     assert response.status_code == 200
     result = ChannelFailuresConnectedResponse.model_validate(response.json())
-    assert result.period.key == "yesterday" and result.period.partial is False
+    assert result.period.key == "custom" and result.period.partial is False
+    assert result.period.start_date.isoformat() == "2026-11-01"
+    assert result.period.end_date.isoformat() == "2026-11-02"
     assert result.filters.purpose == ["production", "engineering"]
     assert result.filters.switch_model == "DEMO-MODEL-A"
     assert [c.logical_channel for c in result.channels] == [1, 2, 40]
     assert result.totals.failed == 2 and result.max_channel == 48
     query, _ = fake.calls[0]
-    assert query.period == "yesterday" and query.purposes == ("production", "engineering")
+    assert query.period == "custom" and query.purposes == ("production", "engineering")
 
 
 def test_invalid_period_is_rejected(application):

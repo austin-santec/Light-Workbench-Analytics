@@ -1,5 +1,6 @@
 import type { Purpose } from '../../types';
 import { CHANNEL_ACTIVITY_PERIODS, type ChannelActivityPeriodKey } from './channelActivity';
+import { isIsoDate, type CustomPeriod } from './period';
 import { RUN_PURPOSES, RunActivityClientError } from './runActivity';
 import { appendReportFilters, filterEchoMatches, isReportFilterEcho, type ReportFilterEcho, type ReportFilters } from './reportFilters';
 
@@ -27,7 +28,7 @@ export interface FailureRateConnectedResponse {
   timezone: 'America/Los_Angeles';
   filters: ReportFilterEcho;
   classification_rule: 'strict >, run limit snapshot';
-  periods: Record<ChannelActivityPeriodKey, FailureRatePeriod>;
+  periods: Record<ChannelActivityPeriodKey, FailureRatePeriod> & { custom?: FailureRatePeriod & CustomPeriod };
   daily: FailureRateDay[];
   incomplete: boolean;
 }
@@ -78,6 +79,8 @@ function isPeriod(value: unknown, day: boolean): value is FailureRateDay | Failu
   return !day || (typeof value.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.date));
 }
 
+const isPeriodWithoutDates = (value: Record<string, unknown>) => isPeriod(Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'start_date' && key !== 'end_date')), false);
+
 const isFilters = isReportFilterEcho;
 
 function isFailureRateConnectedResponse(value: unknown): value is FailureRateConnectedResponse {
@@ -89,9 +92,10 @@ function isFailureRateConnectedResponse(value: unknown): value is FailureRateCon
     || typeof value.incomplete !== 'boolean'
     || !isFilters(value.filters)) return false;
   const periods = value.periods;
-  if (!isRecord(periods)
-    || !hasExactKeys(periods, CHANNEL_ACTIVITY_PERIODS)
-    || !CHANNEL_ACTIVITY_PERIODS.every(key => isPeriod(periods[key], false))) return false;
+  if (!isRecord(periods) || !CHANNEL_ACTIVITY_PERIODS.every(key => isPeriod(periods[key], false))) return false;
+  const customEntry = periods.custom;
+  if (!hasExactKeys(periods, customEntry === undefined ? CHANNEL_ACTIVITY_PERIODS : [...CHANNEL_ACTIVITY_PERIODS, 'custom'])) return false;
+  if (customEntry !== undefined && !(isRecord(customEntry) && isPeriodWithoutDates(customEntry) && isIsoDate(customEntry.start_date) && isIsoDate(customEntry.end_date) && customEntry.start_date <= customEntry.end_date)) return false;
   if (!Array.isArray(value.daily) || value.daily.length !== 31 || !value.daily.every(day => isPeriod(day, true))) return false;
   const daily = value.daily as FailureRateDay[];
   return daily.every((day, index) => day.partial === (index === daily.length - 1)
@@ -110,6 +114,7 @@ export async function loadFailureRate(
   purposes: readonly Purpose[],
   filters: ReportFilters,
   signal: AbortSignal,
+  custom: CustomPeriod | null = null,
 ): Promise<FailureRateResult> {
   if (purposes.length < 1
     || purposes.length > RUN_PURPOSES.length
@@ -120,6 +125,7 @@ export async function loadFailureRate(
   const query = new URLSearchParams();
   purposes.forEach(purpose => query.append('purpose', purpose));
   appendReportFilters(query, filters);
+  if (custom !== null) { query.set('start_date', custom.start_date); query.set('end_date', custom.end_date); }
   const response = await fetch(`/api/v1/reporting/failure-rate?${query}`, {
     signal,
     headers: { Accept: 'application/json' },
@@ -138,6 +144,9 @@ export async function loadFailureRate(
   if (!response.ok) throw new RunActivityClientError(response.status >= 500 ? 'unreachable' : 'request_failed');
   if (isRecord(body) && hasExactKeys(body, ['data_source']) && body.data_source === 'not_connected') return { data_source: 'not_connected' };
   if (!isFailureRateConnectedResponse(body)) throw new RunActivityClientError('invalid_response');
+  if (custom === null ? body.periods.custom !== undefined : !(body.periods.custom && body.periods.custom.start_date === custom.start_date && body.periods.custom.end_date === custom.end_date)) {
+    throw new RunActivityClientError('invalid_response');
+  }
   if (!filterEchoMatches(body.filters, purposes, filters)) {
     throw new RunActivityClientError('invalid_response');
   }

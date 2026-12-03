@@ -327,7 +327,9 @@ def test_not_connected_connected_and_sanitized_503(client, application):
         response = connected_client.get(
             "/api/v1/reporting/recommendation-usage",
             params=[
-                ("period", "today"),
+                ("period", "custom"),
+                ("start_date", "2026-11-01"),
+                ("end_date", "2026-11-13"),
                 ("purpose", "production"),
                 ("switch_model", "DEMO-MODEL-A"),
                 ("wavelength_mode", "SM"),
@@ -338,7 +340,8 @@ def test_not_connected_connected_and_sanitized_503(client, application):
         )
     assert response.status_code == 200
     result = RecommendationUsageConnectedResponse.model_validate(response.json())
-    assert result.period.key == "today"
+    assert result.period.key == "custom"
+    assert result.period.end_date.isoformat() == "2026-11-13"
     assert result.filters.model_dump(mode="json") == {
         "purpose": ["production"],
         "switch_model": "DEMO-MODEL-A",

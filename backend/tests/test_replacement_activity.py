@@ -67,7 +67,7 @@ class FakeReplacementRepository:
 def test_reuses_shared_pacific_period_boundaries():
     boundaries = compute_channel_activity_boundaries(EXTRACTED_AT)
     assert boundaries.periods["today"].start_utc == datetime(2026, 11, 13, 8, tzinfo=UTC)
-    assert boundaries.periods["last_30_days"].end_utc == datetime(2026, 11, 13, 8, tzinfo=UTC)
+    assert boundaries.periods["last_30_days"].end_utc == EXTRACTED_AT
     assert len(boundaries.daily) == 31
 
 
@@ -184,6 +184,26 @@ def test_connected_contract_and_model_filter(application):
     assert result.periods["today"].by_attribution["all"].events == 2
     assert result.daily[-1].partial is True
     assert fake.calls[0][1].extracted_at_utc == EXTRACTED_AT
+
+
+def test_replacement_activity_adds_custom_period_when_dates_are_given(application):
+    result = metrics()
+    result = result.model_copy(
+        update={"periods": result.periods | {"custom": result.periods["today"]}}
+    )
+    fake = FakeReplacementRepository(result)
+    application.dependency_overrides[get_reporting_access] = lambda: ReportingAccess(
+        fake, "verified"
+    )
+    application.dependency_overrides[get_extracted_at_utc] = lambda: EXTRACTED_AT
+    with TestClient(application) as client:
+        response = client.get(
+            "/api/v1/reporting/replacement-activity",
+            params={"start_date": "2026-11-01", "end_date": "2026-11-02"},
+        )
+    assert response.status_code == 200
+    assert response.json()["periods"]["custom"]["start_date"] == "2026-11-01"
+    assert response.json()["periods"]["custom"]["end_date"] == "2026-11-02"
 
 
 @pytest.mark.parametrize("params", [{"switch_model": "x" * 31}, {"unknown": "DEMO"}])

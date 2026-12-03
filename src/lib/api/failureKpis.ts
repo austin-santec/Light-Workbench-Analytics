@@ -1,5 +1,5 @@
 import type { Purpose } from '../../types';
-import { CHANNEL_ACTIVITY_PERIODS, type ChannelActivityPeriodKey } from './channelActivity';
+import { isPeriodEcho, isPeriodRequest, periodEchoMatches, periodParams, type PeriodEcho, type PeriodRequest } from './period';
 import { RUN_PURPOSES, RunActivityClientError } from './runActivity';
 import { appendReportFilters, filterEchoMatches, isReportFilterEcho, NO_FILTERS, type ReportFilterEcho, type ReportFilters } from './reportFilters';
 
@@ -19,7 +19,7 @@ export interface FailureKpisConnectedResponse {
   tls: 'verified' | 'encrypted_unverified';
   extracted_at_utc: string;
   timezone: 'America/Los_Angeles';
-  period: { key: ChannelActivityPeriodKey; start_utc: string; end_utc: string; partial: boolean };
+  period: PeriodEcho;
   filters: ReportFilterEcho;
   units: FailureKpiUnits;
   retest: { active_run_channels: number; retested_run_channels: number };
@@ -72,8 +72,7 @@ export function isFailureKpisConnectedResponse(value: unknown): value is Failure
     || value.timezone !== 'America/Los_Angeles'
     || typeof value.incomplete !== 'boolean') return false;
   const period = value.period;
-  if (!isRecord(period) || !exactKeys(period, ['key', 'start_utc', 'end_utc', 'partial'])
-    || !CHANNEL_ACTIVITY_PERIODS.includes(period.key as ChannelActivityPeriodKey)
+  if (!isRecord(period) || !isPeriodEcho(period)
     || !utcTimestamp(period.start_utc) || !utcTimestamp(period.end_utc)
     || typeof period.partial !== 'boolean'
     || Date.parse(period.start_utc) > Date.parse(period.end_utc)) return false;
@@ -90,15 +89,15 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 export async function loadFailureKpis(
-  period: ChannelActivityPeriodKey,
+  period: PeriodRequest,
   purposes: readonly Purpose[],
   signal: AbortSignal,
   filters: ReportFilters = NO_FILTERS,
 ): Promise<FailureKpisResult> {
-  if (!CHANNEL_ACTIVITY_PERIODS.includes(period) || !validPurposes([...purposes])) {
+  if (!isPeriodRequest(period) || !validPurposes([...purposes])) {
     throw new RunActivityClientError('invalid_response');
   }
-  const query = new URLSearchParams({ period });
+  const query = periodParams(period);
   purposes.forEach(purpose => query.append('purpose', purpose));
   appendReportFilters(query, filters);
   const response = await fetch(`/api/v1/reporting/failure-kpis?${query}`, {
@@ -118,7 +117,7 @@ export async function loadFailureKpis(
   if (isRecord(body) && exactKeys(body, ['data_source']) && body.data_source === 'not_connected') {
     return { data_source: 'not_connected' };
   }
-  if (!isFailureKpisConnectedResponse(body) || body.period.key !== period
+  if (!isFailureKpisConnectedResponse(body) || !periodEchoMatches(body.period, period)
     || !filterEchoMatches(body.filters, purposes, filters)) {
     throw new RunActivityClientError('invalid_response');
   }

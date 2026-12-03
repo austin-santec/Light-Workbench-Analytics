@@ -1,5 +1,6 @@
 import type { Purpose } from '../../types';
 import { appendReportFilters, isReportFilterEcho, NO_FILTERS, type ReportFilters } from './reportFilters';
+import { isPeriodEcho, periodEchoMatches, periodParams, type PeriodEcho, type PeriodRequest } from './period';
 
 export const COMPLETION_STATUSES = ['in_progress', 'complete', 'stopped', 'failed'] as const;
 export const ANALYSIS_STATUSES = ['pending', 'included', 'excluded', 'superseded'] as const;
@@ -29,7 +30,7 @@ export type UnitSearchPeriodKey = typeof UNIT_SEARCH_PERIODS[number];
 
 /** Optional unit-search filters. A unit matches when one of its runs satisfies every set value. */
 export interface UnitSearchFilters {
-  period: UnitSearchPeriodKey | null;
+  period: PeriodRequest | null;
   purposes: readonly Purpose[] | null;
   filters: ReportFilters;
 }
@@ -45,7 +46,7 @@ export interface UnitSearchConnectedResponse {
   tls: TlsState;
   items: UnitSearchItem[];
   has_more: boolean;
-  period: { key: UnitSearchPeriodKey; start_utc: string; end_utc: string; partial: boolean } | null;
+  period: PeriodEcho | null;
   filters: { purpose: Purpose[] | null } & ReportFilters;
 }
 
@@ -298,9 +299,7 @@ function isUnitSearchItem(value: unknown): value is UnitSearchItem {
 
 function isUnitSearchPeriod(value: unknown): value is UnitSearchConnectedResponse['period'] {
   if (value === null) return true;
-  return isRecord(value) && hasExactKeys(value, ['key', 'start_utc', 'end_utc', 'partial'])
-    && UNIT_SEARCH_PERIODS.includes(value.key as UnitSearchPeriodKey) && isUtcTimestamp(value.start_utc) && isUtcTimestamp(value.end_utc)
-    && Date.parse(value.start_utc) < Date.parse(value.end_utc) && isBoolean(value.partial);
+  return isPeriodEcho(value);
 }
 
 function isUnitSearchFilterEcho(value: unknown): value is UnitSearchConnectedResponse['filters'] {
@@ -321,7 +320,7 @@ function unitSearchEchoMatches(body: UnitSearchConnectedResponse, search: UnitSe
     ? purposes === null
     : purposes !== null && purposes.length === search.purposes.length && purposes.every((purpose, index) => purpose === search.purposes?.[index]);
   return purposeMatches
-    && (body.period?.key ?? null) === search.period
+    && (search.period === null ? body.period === null : body.period !== null && periodEchoMatches(body.period, search.period))
     && (Object.keys(NO_FILTERS) as (keyof ReportFilters)[]).every(key => body.filters[key] === search.filters[key]);
 }
 
@@ -488,7 +487,7 @@ export async function searchUnits(
   const query = new URLSearchParams();
   const trimmed = text.trim();
   if (trimmed) query.set('q', trimmed);
-  if (search.period !== null) query.set('period', search.period);
+  if (search.period !== null) periodParams(search.period).forEach((value, key) => query.set(key, value));
   search.purposes?.forEach(purpose => query.append('purpose', purpose));
   appendReportFilters(query, search.filters);
   const result = await request(`/api/v1/units/search?${query}`, signal, isUnitSearchResponse);

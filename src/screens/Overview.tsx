@@ -35,6 +35,8 @@ import { loadRecentFinishedUnits, type RecentFinishedUnitsConnectedResponse } fr
 import { loadRecentTestedUnits, type RecentTestedUnitsConnectedResponse } from '../lib/api/recentTestedUnits';
 import { filterEchoMatches, NO_FILTERS, type ReportFilters } from '../lib/api/reportFilters';
 import { loadFilterOptions, type FilterOptionsConnectedResponse } from '../lib/api/filterOptions';
+import { defaultCustomRange, formatCustomPeriod, periodEchoMatches, periodRequestKey, type CustomPeriod, type PeriodRequest } from '../lib/api/period';
+import { CustomRangeInputs } from '../components/CustomRangeInputs';
 import { firstPassYield, loadFailureKpis, type FailureKpisConnectedResponse } from '../lib/api/failureKpis';
 import { loadFailureWavelengths, wavelengthBars, wavelengthShare, type FailureWavelengthsConnectedResponse } from '../lib/api/failureWavelengths';
 
@@ -88,10 +90,10 @@ const LIVE_HEAT_RAMP: { bg: string; fg: string }[] = [
   { bg: 'var(--accent)', fg: 'var(--panel)' },
 ];
 
-const PERIOD_FOR_RANGE: Record<TimeRange, ChannelActivityPeriodKey> = {
+const PERIOD_FOR_RANGE: Record<Exclude<TimeRange, 'custom'>, ChannelActivityPeriodKey> = {
   today: 'today', yesterday: 'yesterday', week: 'this_week', month: 'last_30_days',
 };
-const RANGE_PHRASE: Record<TimeRange, string> = {
+const RANGE_PHRASE: Record<Exclude<TimeRange, 'custom'>, string> = {
   today: 'today', yesterday: 'yesterday', week: 'this week', month: 'last 30 days',
 };
 const FILTER_SELECT_STYLE = "min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500";
@@ -336,12 +338,17 @@ export default function Overview() {
  const [retry, setRetry] = useState(0);
  const retryAll = () => { setFilterOptionsLoad({ kind: 'loading' }); setRetry(value => value + 1); };
  const setFilter = <K extends keyof ReportFilters>(key: K, value: ReportFilters[K]) => setFilters(current => ({ ...current, [key]: value }));
+ const [customRange, setCustomRange] = useState<CustomPeriod>(defaultCustomRange);
+ const periodRequest = useMemo<PeriodRequest>(() => state.range === 'custom' ? customRange : PERIOD_FOR_RANGE[state.range], [customRange, state.range]);
+ const customRequest = state.range === 'custom' ? customRange : null;
+ const rangePhrase = state.range === 'custom' ? formatCustomPeriod(customRange) : RANGE_PHRASE[state.range];
  useEffect(() => {
-   publishPageView('overview', { range: state.range, purposes: selectedPurposes, filters });
- }, [filters, selectedPurposes, state.range]);
+   publishPageView('overview', { range: state.range, ...(state.range === 'custom' ? { custom: customRange } : {}), purposes: selectedPurposes, filters });
+ }, [customRange, filters, selectedPurposes, state.range]);
  useEffect(() => () => publishPageView('overview', null), []);
  useEffect(() => onApplySavedView('overview', view => {
    setState(current => ({ ...current, range: view.range, purp: { production: view.purposes.includes('production'), engineering: view.purposes.includes('engineering'), training: view.purposes.includes('training'), calibration: view.purposes.includes('calibration') } }));
+   if (view.custom) setCustomRange({ ...view.custom });
    setFilters({ ...view.filters });
  }), []);
  useEffect(() => {
@@ -353,107 +360,107 @@ export default function Overview() {
  }, [purposeKey, retry, selectedPurposes]);
  useEffect(() => {
    const controller = new AbortController();
-   loadChannelActivity(selectedPurposes, filters, controller.signal)
+   loadChannelActivity(selectedPurposes, filters, controller.signal, customRequest)
      .then(result => setChannelActivity(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setChannelActivity({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [channelRefresh, filters, purposeKey, state.range, selectedPurposes, retry]);
+ }, [channelRefresh, customRequest, filters, purposeKey, selectedPurposes, retry]);
  useEffect(() => {
    const controller = new AbortController();
-   loadFailureRate(selectedPurposes, filters, controller.signal)
+   loadFailureRate(selectedPurposes, filters, controller.signal, customRequest)
      .then(result => setFailureRate(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setFailureRate({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [failureRefresh, filters, purposeKey, selectedPurposes, retry]);
+ }, [customRequest, failureRefresh, filters, purposeKey, selectedPurposes, retry]);
  useEffect(() => {
    const controller = new AbortController();
-   loadUnitStatus(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
+   loadUnitStatus(periodRequest, selectedPurposes, controller.signal, filters)
      .then(result => setUnitStatus(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setUnitStatus({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, retry, selectedPurposes, state.range, unitStatusRefresh]);
+ }, [filters, purposeKey, retry, selectedPurposes, periodRequest, unitStatusRefresh]);
  useEffect(() => {
    const controller = new AbortController();
-   loadUnitTestTime(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
+   loadUnitTestTime(periodRequest, selectedPurposes, controller.signal, filters)
      .then(result => setUnitTestTime(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setUnitTestTime({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, selectedPurposes, state.range, unitTestTimeRefresh, retry]);
+ }, [filters, purposeKey, selectedPurposes, periodRequest, unitTestTimeRefresh, retry]);
  useEffect(() => {
    const controller = new AbortController();
-   loadUnitTestTime(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
+   loadUnitTestTime(periodRequest, selectedPurposes, controller.signal, filters)
      .then(result => setKpiUnitTestTime(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setKpiUnitTestTime({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, retry, selectedPurposes, state.range]);
+ }, [filters, purposeKey, retry, selectedPurposes, periodRequest]);
  useEffect(() => {
    const controller = new AbortController();
-   loadRecentFinishedUnits(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
+   loadRecentFinishedUnits(periodRequest, selectedPurposes, controller.signal, filters)
      .then(result => setRecentFinishedUnits(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setRecentFinishedUnits({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, retry, selectedPurposes, state.range]);
+ }, [filters, purposeKey, retry, selectedPurposes, periodRequest]);
  // Recently tested loads only while it is the visible view.
  useEffect(() => {
    if (recentView !== 'tested') return;
    const controller = new AbortController();
-   loadRecentTestedUnits(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
+   loadRecentTestedUnits(periodRequest, selectedPurposes, controller.signal, filters)
      .then(result => setRecentTestedUnits(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setRecentTestedUnits({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, recentView, retry, selectedPurposes, state.range]);
+ }, [filters, purposeKey, recentView, retry, selectedPurposes, periodRequest]);
  useEffect(() => {
    const controller = new AbortController();
-   loadChannelFailures(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
+   loadChannelFailures(periodRequest, selectedPurposes, controller.signal, filters)
      .then(result => setChannelFailures(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setChannelFailures({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [channelFailuresRefresh, filters, purposeKey, selectedPurposes, state.range, retry]);
+ }, [channelFailuresRefresh, filters, purposeKey, selectedPurposes, periodRequest, retry]);
  useEffect(() => {
    const controller = new AbortController();
-   loadFailureKpis(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
+   loadFailureKpis(periodRequest, selectedPurposes, controller.signal, filters)
      .then(result => setFirstPassKpis(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setFirstPassKpis({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, retry, selectedPurposes, state.range]);
+ }, [filters, purposeKey, retry, selectedPurposes, periodRequest]);
  useEffect(() => {
    const controller = new AbortController();
-   loadFailureWavelengths(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
+   loadFailureWavelengths(periodRequest, selectedPurposes, controller.signal, filters)
      .then(result => setFailureWavelengths(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setFailureWavelengths({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, retry, selectedPurposes, state.range, unitStatusRefresh]);
+ }, [filters, purposeKey, retry, selectedPurposes, periodRequest, unitStatusRefresh]);
  useEffect(() => {
    const controller = new AbortController();
-   loadStationSummary(PERIOD_FOR_RANGE[state.range], selectedPurposes, controller.signal, filters)
+   loadStationSummary(periodRequest, selectedPurposes, controller.signal, filters)
      .then(result => setStationSummary(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setStationSummary({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, selectedPurposes, state.range, stationRefresh, retry]);
+ }, [filters, purposeKey, selectedPurposes, periodRequest, stationRefresh, retry]);
  const liveChannelData = channelActivity.kind === 'connected' ? channelActivity.data : null;
- const livePeriod = liveChannelData?.periods[PERIOD_FOR_RANGE[state.range]];
+ const livePeriod = liveChannelData?.periods[periodRequestKey(periodRequest)];
  const liveSpark = liveChannelData ? sparkline(liveChannelData.daily.map(day => day.channels_tested), 160, 34) : null;
  const liveChart = liveChannelData ? liveThroughputChart(liveChannelData, daysInPeriod(liveChannelData.daily, livePeriod)) : null;
  const liveFailureData = failureRate.kind === 'connected' ? failureRate.data : null;
- const liveFailurePeriod = liveFailureData?.periods[PERIOD_FOR_RANGE[state.range]];
+ const liveFailurePeriod = liveFailureData?.periods[periodRequestKey(periodRequest)];
  const liveFailureSpark = liveFailureData ? liveFailureSparkline(liveFailureData) : null;
  const liveFailureChart = liveFailureData ? liveFailureRateChart(liveFailureData, daysInPeriod(liveFailureData.daily, liveFailurePeriod)) : null;
  const liveUnitData = unitStatus.kind === 'connected' ? unitStatus.data : null;
  const liveWavelengths = failureWavelengths.kind === 'connected'
-   && failureWavelengths.data.period.key === PERIOD_FOR_RANGE[state.range]
+   && periodEchoMatches(failureWavelengths.data.period, periodRequest)
    && filterEchoMatches(failureWavelengths.data.filters, selectedPurposes, filters)
    ? failureWavelengths.data : null;
  const liveFirstPass = firstPassKpis.kind === 'connected'
-   && firstPassKpis.data.period.key === PERIOD_FOR_RANGE[state.range]
+   && periodEchoMatches(firstPassKpis.data.period, periodRequest)
    && filterEchoMatches(firstPassKpis.data.filters, selectedPurposes, filters)
    ? firstPassKpis.data : null;
  const liveWavelengthBars = useMemo(() => liveWavelengths ? wavelengthBars(liveWavelengths) : [], [liveWavelengths]);
  const liveUnitTestTime = unitTestTime.kind === 'connected'
-   && unitTestTime.data.period.key === PERIOD_FOR_RANGE[state.range]
+   && periodEchoMatches(unitTestTime.data.period, periodRequest)
    && filterEchoMatches(unitTestTime.data.filters, selectedPurposes, filters)
    ? unitTestTime.data : null;
  const liveKpiUnitTestTime = kpiUnitTestTime.kind === 'connected'
-   && kpiUnitTestTime.data.period.key === PERIOD_FOR_RANGE[state.range]
+   && periodEchoMatches(kpiUnitTestTime.data.period, periodRequest)
    && filterEchoMatches(kpiUnitTestTime.data.filters, selectedPurposes, filters)
    ? kpiUnitTestTime.data : null;
  const liveKpiUnitTestTimeSummary = useMemo(
@@ -535,6 +542,7 @@ export default function Overview() {
     <section aria-label="Summary filters and global previews" aria-describedby="overview-scope" style={css("display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:14px")}>
       <label title="Period" style={css("display:flex;align-items:center")}>
         <select aria-label="Period filter" aria-describedby="overview-scope" value={state.range} onChange={event => setState(current => ({ ...current, range: event.target.value as TimeRange }))} style={css(FILTER_SELECT_STYLE)}>{TIME_RANGES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
+            {state.range === 'custom' && <CustomRangeInputs idPrefix="overview-range" value={customRange} onChange={setCustomRange} />}
       </label>
       <PurposeMenu options={purposes.map(p => ({ ...p, count: livePurposeCounts ? livePurposeCounts[p.value].toLocaleString('en-US') : '—' }))} live={livePurposeCounts !== null} onToggle={purpose => setState(current => ({ ...current, purp: togglePurpose(current.purp, purpose) }))} />
       <label title="Model" style={css("display:flex;align-items:center")}>
@@ -618,7 +626,7 @@ export default function Overview() {
                 <h2 style={css("margin:0;font-size:16px;font-weight:600")}>Time to test one unit</h2>
                 <span className="live-unit-badge">Live · test database</span>
               </span>
-              <span style={css("font-size:12.5px;color:var(--muted)")}>{liveUnitTestTimeSummary.n} finished {liveUnitTestTimeSummary.n === 1 ? 'unit' : 'units'}, {RANGE_PHRASE[state.range]}{liveUnitTestTimeSummary.sampleLabel ? ` · ${liveUnitTestTimeSummary.sampleLabel}` : ''}</span>
+              <span style={css("font-size:12.5px;color:var(--muted)")}>{liveUnitTestTimeSummary.n} finished {liveUnitTestTimeSummary.n === 1 ? 'unit' : 'units'}, {rangePhrase}{liveUnitTestTimeSummary.sampleLabel ? ` · ${liveUnitTestTimeSummary.sampleLabel}` : ''}</span>
             </div>
             <button type="button" aria-label="Refresh unit test time" onClick={() => setUnitTestTimeRefresh(value => value + 1)} style={css("align-self:flex-start;min-height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink2);font-size:10.5px;font-weight:600")}>Refresh</button>
           </div>
@@ -632,7 +640,7 @@ export default function Overview() {
               <div style={css("padding:9px 12px;border-radius:9px;background:var(--panel2);display:flex;justify-content:space-between;align-items:baseline;gap:10px")}><span style={css("font-size:12px;color:var(--muted)")}>Slowest 10%</span><span style={css("font-size:18px;font-weight:650;font-variant-numeric:tabular-nums")}>{liveUnitTestTimeSummary.p90Ms === null ? '—' : `${formatDuration(liveUnitTestTimeSummary.p90Ms / 1000)}+`}</span></div>
             </div>
             <div ref={unitTimeChartRef} style={css("flex:3 1 360px;min-width:0;display:flex;align-items:center")}>
-              <svg id="configuration-histogram" data-source="live-unit-test-time" width={unitTimeChartWidth} height={UNIT_TIME_CHART.height} viewBox={`0 0 ${unitTimeChartWidth} ${UNIT_TIME_CHART.height}`} role="img" aria-label={`Histogram of ${liveUnitTestTimeSummary.n} finished units, ${unitTestTimeOutcome} outcomes, ${RANGE_PHRASE[state.range]}${liveUnitTestTimeSummary.meanMs === null ? '' : `, average ${formatDuration(liveUnitTestTimeSummary.meanMs / 1000)}`}`} style={css("display:block;max-width:100%")}>
+              <svg id="configuration-histogram" data-source="live-unit-test-time" width={unitTimeChartWidth} height={UNIT_TIME_CHART.height} viewBox={`0 0 ${unitTimeChartWidth} ${UNIT_TIME_CHART.height}`} role="img" aria-label={`Histogram of ${liveUnitTestTimeSummary.n} finished units, ${unitTestTimeOutcome} outcomes, ${rangePhrase}${liveUnitTestTimeSummary.meanMs === null ? '' : `, average ${formatDuration(liveUnitTestTimeSummary.meanMs / 1000)}`}`} style={css("display:block;max-width:100%")}>
                 <line x1={UNIT_TIME_CHART.inset} x2={unitTimeChartWidth - UNIT_TIME_CHART.inset} y1={UNIT_TIME_CHART.baseline} y2={UNIT_TIME_CHART.baseline} style={css("stroke:var(--line);stroke-width:1")}></line>
                 {liveUnitTestTimeChart?.bars.map((bar, index4) => <g key={index4} data-mean-bin={bar.holdsMean ? 'true' : undefined}>
                   <rect x={bar.x} y={bar.y} width={bar.width} height={bar.height} rx="3" style={css("fill:" + (bar.holdsMean ? String(accent) : 'color-mix(in srgb,var(--accent) 38%,var(--panel))'))}></rect>
@@ -667,7 +675,7 @@ export default function Overview() {
         <div style={css("display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px")}>
           <div style={css("display:flex;flex-direction:column;gap:3px")}>
             <span style={css("display:flex;align-items:center;flex-wrap:wrap;gap:7px")}><h2 style={css("margin:0;font-size:16px;font-weight:600")}>Daily channel failure rate</h2>{liveFailureData && <span className="live-unit-badge">{`Live · test database · ${includedPurposes}`}</span>}</span>
-            {liveFailureData && <span style={css("font-size:12.5px;color:var(--muted)")}>{`First observation per run-channel; retest runs have their own first observations. Thirty complete Pacific dates plus today, partial.${state.range === 'month' ? '' : ` Shaded: ${RANGE_PHRASE[state.range]}.`}`}</span>}
+            {liveFailureData && <span style={css("font-size:12.5px;color:var(--muted)")}>{`First observation per run-channel; retest runs have their own first observations. Thirty complete Pacific dates plus today, partial. Shaded: ${rangePhrase}.`}</span>}
           </div>
           <div style={css("display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px 14px;font-size:12px;color:var(--muted);align-items:center")}>
             {liveFailureData && <span style={css("display:inline-flex;align-items:center;gap:6px")}><span style={css("width:14px;height:2.5px;background:" + String(accent) + ";border-radius:2px")}></span>Daily · strict &gt; run limits</span>}
@@ -694,7 +702,7 @@ export default function Overview() {
         <div style={css("display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px")}>
           <div style={css("display:flex;flex-direction:column;gap:3px")}>
             <span style={css("display:flex;align-items:center;flex-wrap:wrap;gap:7px")}><h2 style={css("margin:0;font-size:16px;font-weight:600")}>Channels tested per day</h2>{liveChannelData && <span className="live-unit-badge">{`Live · test database · ${includedPurposes}`}</span>}</span>
-            {liveChannelData && <span style={css("font-size:12.5px;color:var(--muted)")}>{`Thirty complete local dates plus today in Pacific time; today is partial.${state.range === 'month' ? '' : ` Full bars are ${RANGE_PHRASE[state.range]}.`}`}</span>}
+            {liveChannelData && <span style={css("font-size:12.5px;color:var(--muted)")}>{`Thirty complete local dates plus today in Pacific time; today is partial. Full bars are ${rangePhrase}.`}</span>}
           </div>
           <div style={css("display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px 14px;font-size:12px;color:var(--muted);align-items:center")}>
             {liveChannelData && <span style={css("display:inline-flex;align-items:center;gap:6px")}><span style={css("width:10px;height:10px;border-radius:3px;background:color-mix(in srgb," + String(accent) + " 35%,var(--panel))")}></span>Today, partial</span>}
@@ -726,7 +734,7 @@ export default function Overview() {
               <h2 style={css("margin:0;font-size:16px;font-weight:600")}>Unit outcomes</h2>
               {liveUnitData && <span className="live-unit-badge">Live · test database</span>}
             </span>
-            {liveUnitData && <span style={css("font-size:12.5px;color:var(--muted)")}>Current status of {liveUnitData.counts.cohort_units.toLocaleString('en-US')} units tested {RANGE_PHRASE[state.range] === 'last 30 days' ? 'in the last 30 days' : RANGE_PHRASE[state.range]}.{liveUnitData.incomplete && <span style={css("color:var(--warn-fg)")}> Bounded cohort is incomplete.</span>}</span>}
+            {liveUnitData && <span style={css("font-size:12.5px;color:var(--muted)")}>Current status of {liveUnitData.counts.cohort_units.toLocaleString('en-US')} units tested {rangePhrase === 'last 30 days' ? 'in the last 30 days' : rangePhrase}.{liveUnitData.incomplete && <span style={css("color:var(--warn-fg)")}> Bounded cohort is incomplete.</span>}</span>}
           </div>
           <a href="#/failures" className="lnk" style={css("font-size:13px;display:inline-flex;align-items:center;min-height:32px")}>Failures &amp; replacements</a>
         </div>
@@ -773,7 +781,7 @@ export default function Overview() {
         <div style={css("display:flex;flex-direction:column;gap:3px")}>
           <div style={css("display:flex;justify-content:space-between;align-items:flex-start;gap:10px")}>
             <span style={css("display:flex;align-items:center;flex-wrap:wrap;gap:7px")}>
-              <h2 style={css("margin:0;font-size:16px;font-weight:600")}>{`Stations, ${RANGE_PHRASE[state.range]}`}</h2>
+              <h2 style={css("margin:0;font-size:16px;font-weight:600")}>{`Stations, ${rangePhrase}`}</h2>
               {liveStations && <span className="live-unit-badge">Live · test database</span>}
             </span>
             <button type="button" aria-label="Refresh station summary" onClick={() => setStationRefresh(value => value + 1)} style={css("min-height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink2);font-size:10.5px;font-weight:600")}>Refresh</button>
@@ -800,7 +808,7 @@ export default function Overview() {
           </div>
         </div>
         <div style={css("display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--muted)")}>
-          {liveStations.stations.length === 0 && <span style={css("font-size:12.5px")}>No station activity {state.range === 'month' ? 'in the last 30 days' : RANGE_PHRASE[state.range]}.</span>}
+          {liveStations.stations.length === 0 && <span style={css("font-size:12.5px")}>No station activity {state.range === 'month' ? 'in the last 30 days' : rangePhrase}.</span>}
           <span>Station-level only. Rates pool first observations; a station with few runs can swing widely.</span>
           {liveStations.totals.unknown_criteria > 0 && <span>{liveStations.totals.unknown_criteria.toLocaleString('en-US')} observations with unknown limits not counted.</span>}
           {liveStations.incomplete && <span style={css("color:var(--warn-fg)")}>Run cap reached; results are incomplete.</span>}
@@ -815,7 +823,7 @@ export default function Overview() {
               <h2 style={css("margin:0;font-size:16px;font-weight:600")}>Failures by logical channel</h2>
               {liveChannelFailures && <span className="live-unit-badge">Live · test database</span>}
             </span>
-            {liveChannelFailures && <span style={css("font-size:12.5px;color:var(--muted)")}>First observation per run-channel, strict &gt; each run's saved limit · {liveChannelFailures.runs.toLocaleString('en-US')} {liveChannelFailures.runs === 1 ? 'run' : 'runs'} {RANGE_PHRASE[state.range] === 'last 30 days' ? 'in the last 30 days' : RANGE_PHRASE[state.range]}.</span>}
+            {liveChannelFailures && <span style={css("font-size:12.5px;color:var(--muted)")}>First observation per run-channel, strict &gt; each run's saved limit · {liveChannelFailures.runs.toLocaleString('en-US')} {liveChannelFailures.runs === 1 ? 'run' : 'runs'} {rangePhrase === 'last 30 days' ? 'in the last 30 days' : rangePhrase}.</span>}
           </div>
           <button type="button" aria-label="Refresh channel failures" onClick={() => setChannelFailuresRefresh(value => value + 1)} style={css("align-self:flex-start;min-height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink2);font-size:10.5px;font-weight:600")}>Refresh</button>
         </div>

@@ -67,6 +67,20 @@ const filterEcho = (url, purpose) => {
     operator: url.searchParams.get('operator'),
   };
 };
+// Synthetic custom-range echo: Pacific dates are taken as UTC-8 here; the backend owns real DST handling.
+const customDates = url => ({ start_date: url.searchParams.get('start_date'), end_date: url.searchParams.get('end_date') });
+const customWindow = url => {
+  const { start_date, end_date } = customDates(url);
+  const end = new Date(`${end_date}T08:00:00Z`);
+  end.setUTCDate(end.getUTCDate() + 1);
+  return [`${start_date}T08:00:00Z`, end.toISOString().replace('.000Z', 'Z'), false];
+};
+const periodWindow = (url, windows, period) => period === 'custom' ? customWindow(url) : windows[period];
+const periodEcho = (url, key, start_utc, end_utc, partial) => ({
+  key, start_utc, end_utc, partial,
+  ...(key === 'custom' ? customDates(url) : { start_date: null, end_date: null }),
+});
+const customEntry = (url, make) => url.searchParams.has('start_date') ? { custom: { ...make(...customWindow(url)), ...customDates(url) } } : {};
 const unitSearchFixture = url => {
   const purposes = url.searchParams.getAll('purpose');
   const period = url.searchParams.get('period');
@@ -77,13 +91,13 @@ const unitSearchFixture = url => {
     tls: 'verified',
     items: [{ unit_id: 9001, main_board_serial: 'DEMO-LIVE-001', part_number: 'DEMO-PN', unit_model: 'DEMO-MODEL-A', current_switch_serial: 'DEMO-SW-LIVE', current_switch_model: 'DEMO-MODEL-A', last_run_started_at_utc: '2026-11-20T18:00:00Z', run_count: 3 }],
     has_more: false,
-    period: period ? { key: period, start_utc: '2026-10-26T07:00:00Z', end_utc: '2026-11-25T08:00:00Z', partial: false } : null,
+    period: period ? (period === 'custom' ? periodEcho(url, period, ...customWindow(url)) : periodEcho(url, period, '2026-10-26T07:00:00Z', '2026-11-25T08:00:00Z', false)) : null,
     filters: echo,
   };
 };
 const filterOptionsFixture = url => ({
   data_source: 'test_database', tls: 'encrypted_unverified', extracted_at_utc: '2026-11-13T20:00:00Z', timezone: 'America/Los_Angeles',
-  period: { key: 'last_30_days', start_utc: '2026-10-14T07:00:00Z', end_utc: '2026-11-13T08:00:00Z', partial: false },
+  period: { key: 'last_30_days', start_utc: '2026-10-14T07:00:00Z', end_utc: '2026-11-13T08:00:00Z', partial: false, start_date: null, end_date: null },
   filters: { purpose: url.searchParams.getAll('purpose') },
   switch_models: ['DEMO-MODEL-A', 'DEMO-MODEL-B'], wavelength_modes: ['MM', 'SM'], channel_counts: [24, 48], stations: [1, 2],
   operators: ['DEMO-OPERATOR-A', 'DEMO-OPERATOR-B'], operators_truncated: false,
@@ -193,7 +207,8 @@ const channelActivityFixture = url => {
       today: period('today', '2026-11-13T08:00:00Z', '2026-11-13T20:00:00Z', true),
       yesterday: period('yesterday', '2026-11-12T08:00:00Z', '2026-11-13T08:00:00Z', false),
       this_week: period('this_week', '2026-11-09T08:00:00Z', '2026-11-13T20:00:00Z', true),
-      last_30_days: period('last_30_days', '2026-10-14T07:00:00Z', '2026-11-13T08:00:00Z', false),
+      last_30_days: period('last_30_days', '2026-10-15T07:00:00Z', '2026-11-13T20:00:00Z', true),
+      ...customEntry(url, (start, end, partial) => period('this_week', start, end, partial)),
     },
     daily,
     incomplete: false,
@@ -227,7 +242,8 @@ const failureRateFixture = url => {
       today: period('today', '2026-11-13T08:00:00Z', '2026-11-13T20:00:00Z', true),
       yesterday: period('yesterday', '2026-11-12T08:00:00Z', '2026-11-13T08:00:00Z', false),
       this_week: period('this_week', '2026-11-09T08:00:00Z', '2026-11-13T20:00:00Z', true),
-      last_30_days: period('last_30_days', '2026-10-14T07:00:00Z', '2026-11-13T08:00:00Z', false),
+      last_30_days: period('last_30_days', '2026-10-15T07:00:00Z', '2026-11-13T20:00:00Z', true),
+      ...customEntry(url, (start, end, partial) => period('this_week', start, end, partial)),
     },
     daily, incomplete: false,
   };
@@ -263,7 +279,8 @@ const replacementActivityFixture = url => {
       today: period('2026-11-13T08:00:00Z', '2026-11-13T20:00:00Z', true, 1),
       yesterday: period('2026-11-12T08:00:00Z', '2026-11-13T08:00:00Z', false, 2),
       this_week: period('2026-11-09T08:00:00Z', '2026-11-13T20:00:00Z', true, 3),
-      last_30_days: period('2026-10-14T07:00:00Z', '2026-11-13T08:00:00Z', false, 4),
+      last_30_days: period('2026-10-15T07:00:00Z', '2026-11-13T20:00:00Z', true, 4),
+      ...customEntry(url, (start, end, partial) => period(start, end, partial, 2)),
     },
     daily, administrative_exclusions: 0, incomplete: false,
   };
@@ -275,9 +292,9 @@ const unitStatusFixture = url => {
     today: ['2026-11-13T08:00:00Z', '2026-11-13T20:00:00Z', true],
     yesterday: ['2026-11-12T08:00:00Z', '2026-11-13T08:00:00Z', false],
     this_week: ['2026-11-09T08:00:00Z', '2026-11-13T20:00:00Z', true],
-    last_30_days: ['2026-10-14T07:00:00Z', '2026-11-13T08:00:00Z', false],
+    last_30_days: ['2026-10-15T07:00:00Z', '2026-11-13T20:00:00Z', true],
   };
-  const [start_utc, end_utc, partial] = windows[period];
+  const [start_utc, end_utc, partial] = periodWindow(url, windows, period);
   const analysis = (id, current, unused, result_status = 'fail_no_viable_recovery') => ({ analysis_id: id, result_status, analyzed_at_utc: '2026-11-13T18:00:00Z', current, unused_recommendations: unused });
   const base = (id, status, channel_count = null) => ({
     unit_id: id, main_board_serial: `DEMO-STATUS-${id}`, assignment_id: id + 100,
@@ -334,7 +351,7 @@ const unitStatusFixture = url => {
   units.forEach(unit => { counts[unit.status] += 1; });
   return {
     data_source: 'test_database', tls: 'encrypted_unverified', extracted_at_utc: '2026-11-13T20:00:00Z', timezone: 'America/Los_Angeles',
-    period: { key: period, start_utc, end_utc, partial }, filters: filterEcho(url, purposes),
+    period: periodEcho(url, period, start_utc, end_utc, partial), filters: filterEcho(url, purposes),
     classification_rule: 'strict >, run limit snapshot',
     counts,
     units,
@@ -366,7 +383,7 @@ const unitTestTimeFixture = url => {
   ].map((key, index) => [key, unitTestTimeMode === 'no_data' ? 0 : index === 0 || index === 5 || index === 6 ? 1 : 0]));
   return {
     data_source: 'test_database', tls: 'encrypted_unverified', extracted_at_utc: '2026-11-23T07:30:00Z', timezone: 'America/Los_Angeles',
-    period: { key: period, start_utc: '2026-10-14T07:00:00Z', end_utc: '2026-11-13T08:00:00Z', partial: false },
+    period: period === 'custom' ? periodEcho(url, period, ...customWindow(url)) : periodEcho(url, period, '2026-10-15T07:00:00Z', '2026-11-13T20:00:00Z', true),
     filters: filterEcho(url, purposes), units, finished, excluded,
     incomplete: unitTestTimeMode === 'incomplete',
   };
@@ -416,14 +433,14 @@ const failureWavelengthsFixture = url => {
     this_week: ['2026-11-23T08:00:00Z', '2026-11-23T20:00:00Z', true],
     last_30_days: ['2026-10-25T07:00:00Z', '2026-11-23T08:00:00Z', false],
   };
-  const [start_utc, end_utc, partial] = windows[period];
+  const [start_utc, end_utc, partial] = periodWindow(url, windows, period);
   const sm = { wavelength_mode: 'SM', wavelength_1_nm: 1310, wavelength_2_nm: 1550, failed: 20, first_only: 12, second_only: 5, both: 3 };
   const mm = { wavelength_mode: 'MM', wavelength_1_nm: 850, wavelength_2_nm: 1300, failed: 1, first_only: 0, second_only: 1, both: 0 };
   const pairs = failureWavelengthsMode === 'empty' ? [] : period === 'last_30_days' ? [mm, sm] : [sm];
   const failed = pairs.reduce((sum, pair) => sum + pair.failed, 0);
   return {
     data_source: 'test_database', tls: 'encrypted_unverified', extracted_at_utc: '2026-11-23T20:00:00Z', timezone: 'America/Los_Angeles',
-    period: { key: period, start_utc, end_utc, partial }, filters: filterEcho(url, purposes), pairs,
+    period: periodEcho(url, period, start_utc, end_utc, partial), filters: filterEcho(url, purposes), pairs,
     totals: { failed, observed: failed + 400, unknown_criteria: failureWavelengthsMode === 'incomplete' ? 2 : 0, runs: 9 },
     incomplete: failureWavelengthsMode === 'incomplete',
   };
@@ -437,7 +454,7 @@ const recentFinishedFixture = url => {
     this_week: ['2026-11-23T08:00:00Z', '2026-11-23T20:00:00Z', true],
     last_30_days: ['2026-10-25T07:00:00Z', '2026-11-23T08:00:00Z', false],
   };
-  const [start_utc, end_utc, partial] = windows[period];
+  const [start_utc, end_utc, partial] = periodWindow(url, windows, period);
   const baseUnits = [
     { unit_id: 701, main_board_serial: 'DEMO-LIVE-701', switch_model: 'OSX-150', wavelength_mode: 'SM', channel_count: 48, station_number: 2, finished_at_utc: '2026-11-23T16:12:00Z', outcome: 'passed_no_replacement', replaced_channels: 0, failed_channels: 1, failed_unknown: false, total_ms: 3_300_000, worst_il_db: '2.7500', worst_il_wavelength_nm: 1550, worst_il_over_limit: true },
     { unit_id: 702, main_board_serial: 'DEMO-LIVE-702', switch_model: 'OSX-100', wavelength_mode: 'MM', channel_count: null, station_number: null, finished_at_utc: '2026-11-23T00:40:00Z', outcome: 'passed_after_replacement', replaced_channels: 2, failed_channels: null, failed_unknown: true, total_ms: null, worst_il_db: null, worst_il_wavelength_nm: null, worst_il_over_limit: null },
@@ -451,7 +468,7 @@ const recentFinishedFixture = url => {
     : baseUnits.filter(unit => Date.parse(unit.finished_at_utc) >= Date.parse(start_utc) && Date.parse(unit.finished_at_utc) < Date.parse(end_utc));
   return {
     data_source: 'test_database', tls: 'encrypted_unverified', extracted_at_utc: '2026-11-23T20:00:00Z', timezone: 'America/Los_Angeles',
-    period: { key: period, start_utc, end_utc, partial }, filters: filterEcho(url, purposes), units,
+    period: periodEcho(url, period, start_utc, end_utc, partial), filters: filterEcho(url, purposes), units,
     truncated: recentFinishedMode === 'truncated', incomplete: recentFinishedMode === 'incomplete',
   };
 };
@@ -483,9 +500,9 @@ const channelFailuresFixture = url => {
     today: ['2026-11-13T08:00:00Z', '2026-11-13T20:00:00Z', true],
     yesterday: ['2026-11-12T08:00:00Z', '2026-11-13T08:00:00Z', false],
     this_week: ['2026-11-09T08:00:00Z', '2026-11-13T20:00:00Z', true],
-    last_30_days: ['2026-10-14T07:00:00Z', '2026-11-13T08:00:00Z', false],
+    last_30_days: ['2026-10-15T07:00:00Z', '2026-11-13T20:00:00Z', true],
   };
-  const [start_utc, end_utc, partial] = windows[period];
+  const [start_utc, end_utc, partial] = periodWindow(url, windows, period);
   const channel = (logical_channel, failed, observed, unknown_criteria = 0) => ({
     logical_channel, failed, observed, rate: observed ? failed / observed : null, unknown_criteria,
   });
@@ -512,7 +529,7 @@ const channelFailuresFixture = url => {
   const observed = sum('observed');
   return {
     data_source: 'test_database', tls: 'encrypted_unverified', extracted_at_utc: '2026-11-13T20:00:00Z', timezone: 'America/Los_Angeles',
-    period: { key: period, start_utc, end_utc, partial },
+    period: periodEcho(url, period, start_utc, end_utc, partial),
     filters: filterEcho(url, purposes),
     classification_rule: 'strict >, run limit snapshot',
     totals: { failed, observed, rate: observed ? failed / observed : null, unknown_criteria: sum('unknown_criteria') },
@@ -529,9 +546,9 @@ const failureKpisFixture = url => {
     today: ['2026-11-13T08:00:00Z', '2026-11-13T20:00:00Z', true],
     yesterday: ['2026-11-12T08:00:00Z', '2026-11-13T08:00:00Z', false],
     this_week: ['2026-11-09T08:00:00Z', '2026-11-13T20:00:00Z', true],
-    last_30_days: ['2026-10-14T07:00:00Z', '2026-11-13T08:00:00Z', false],
+    last_30_days: ['2026-10-15T07:00:00Z', '2026-11-13T20:00:00Z', true],
   };
-  const [start_utc, end_utc, partial] = windows[period];
+  const [start_utc, end_utc, partial] = periodWindow(url, windows, period);
   const units = failureKpisMode === 'zero'
     ? { finished: 0, passed_no_replacement: 0, passed_after_replacement: 0, unrecoverable: 0, replacement_units: 0, replaced_channels: 0, first_pass: 0, first_pass_unknown: 0 }
     : period === 'last_30_days'
@@ -539,7 +556,7 @@ const failureKpisFixture = url => {
       : { finished: 4, passed_no_replacement: 2, passed_after_replacement: 1, unrecoverable: 1, replacement_units: 2, replaced_channels: 5, first_pass: 1, first_pass_unknown: 1 };
   return {
     data_source: 'test_database', tls: 'encrypted_unverified', extracted_at_utc: '2026-11-13T20:00:00Z', timezone: 'America/Los_Angeles',
-    period: { key: period, start_utc, end_utc, partial }, filters: filterEcho(url, purposes), units,
+    period: periodEcho(url, period, start_utc, end_utc, partial), filters: filterEcho(url, purposes), units,
     retest: failureKpisMode === 'zero' ? { active_run_channels: 0, retested_run_channels: 0 } : { active_run_channels: 110, retested_run_channels: 7 },
     incomplete: failureKpisMode === 'incomplete',
   };
@@ -551,9 +568,9 @@ const failureConcentrationFixture = url => {
     today: ['2026-11-13T08:00:00Z', '2026-11-13T20:00:00Z', true],
     yesterday: ['2026-11-12T08:00:00Z', '2026-11-13T08:00:00Z', false],
     this_week: ['2026-11-09T08:00:00Z', '2026-11-13T20:00:00Z', true],
-    last_30_days: ['2026-10-14T07:00:00Z', '2026-11-13T08:00:00Z', false],
+    last_30_days: ['2026-10-15T07:00:00Z', '2026-11-13T20:00:00Z', true],
   };
-  const [start_utc, end_utc, partial] = windows[period];
+  const [start_utc, end_utc, partial] = periodWindow(url, windows, period);
   const counts = (failed, observed, unknown_criteria = 0) => ({
     failed, observed, rate: observed ? failed / observed : null, unknown_criteria,
   });
@@ -579,7 +596,7 @@ const failureConcentrationFixture = url => {
   const observed = sum(channels, 'observed');
   return {
     data_source: 'test_database', tls: 'encrypted_unverified', extracted_at_utc: '2026-11-13T20:00:00Z', timezone: 'America/Los_Angeles',
-    period: { key: period, start_utc, end_utc, partial }, filters: filterEcho(url, purposes),
+    period: periodEcho(url, period, start_utc, end_utc, partial), filters: filterEcho(url, purposes),
     classification_rule: 'strict >, run limit snapshot',
     totals: { failed, observed, rate: observed ? failed / observed : null, unknown_criteria: sum(channels, 'unknown_criteria') },
     runs: empty ? 0 : 4,
@@ -607,7 +624,7 @@ const stationSummaryFixture = url => {
     : counts(0, 0, 0, 0, 0, 0, 0, null, 0);
   return {
     data_source: 'test_database', tls: 'encrypted_unverified', extracted_at_utc: '2026-11-13T20:00:00Z', timezone: 'America/Los_Angeles',
-    period: { key: url.searchParams.get('period') || 'last_30_days', start_utc: '2026-10-14T07:00:00Z', end_utc: '2026-11-13T08:00:00Z', partial: false },
+    period: url.searchParams.get('period') === 'custom' ? periodEcho(url, 'custom', ...customWindow(url)) : periodEcho(url, url.searchParams.get('period') || 'last_30_days', '2026-10-15T07:00:00Z', '2026-11-13T20:00:00Z', true),
     filters: filterEcho(url, purposes),
     classification_rule: 'strict >, run limit snapshot',
     stations,
@@ -622,13 +639,13 @@ const recommendationUsageFixture = url => {
     today: ['2026-11-13T08:00:00Z', '2026-11-13T20:00:00Z', true],
     yesterday: ['2026-11-12T08:00:00Z', '2026-11-13T08:00:00Z', false],
     this_week: ['2026-11-09T08:00:00Z', '2026-11-13T20:00:00Z', true],
-    last_30_days: ['2026-10-14T07:00:00Z', '2026-11-13T08:00:00Z', false],
+    last_30_days: ['2026-10-15T07:00:00Z', '2026-11-13T20:00:00Z', true],
   };
-  const [start_utc, end_utc, partial] = windows[period];
+  const [start_utc, end_utc, partial] = periodWindow(url, windows, period);
   const empty = recommendationUsageMode === 'nulls';
   return {
     data_source: 'test_database', tls: 'encrypted_unverified', extracted_at_utc: '2026-11-13T20:00:00Z', timezone: 'America/Los_Angeles',
-    period: { key: period, start_utc, end_utc, partial }, filters: filterEcho(url, purposes),
+    period: periodEcho(url, period, start_utc, end_utc, partial), filters: filterEcho(url, purposes),
     analyses: { cohort: empty ? 0 : 4, with_recommendations: empty ? 0 : 3, on_invalid_runs: empty ? 0 : 2 },
     recommendations: { total: empty ? 0 : 5, required: empty ? 0 : 2, optional: empty ? 0 : 2, other: empty ? 0 : 1 },
     linked: { total: empty ? 0 : 3, required: empty ? 0 : 2, optional: empty ? 0 : 1, other: 0 },
@@ -1513,7 +1530,7 @@ try {
     };
     const periodSelect = page.getByLabel('Period filter', { exact: true });
     await periodSelect.waitFor();
-    assert.deepEqual(await periodSelect.locator('option').allTextContents(), ['Last 30 days', 'This week', 'Yesterday', 'Today']);
+    assert.deepEqual(await periodSelect.locator('option').allTextContents(), ['Last 30 days', 'This week', 'Yesterday', 'Today', 'Custom range']);
     assert.deepEqual(await page.getByLabel('Run purpose filter', { exact: true }).locator('option').allTextContents(), ['Production', 'Engineering', 'Prod + eng', 'Training', 'Calibration', 'All purposes']);
     assert.deepEqual(await page.getByLabel('Operator filter', { exact: true }).locator('option').allTextContents(), ['All operators', 'Operator DEMO-OPERATOR-A', 'Operator DEMO-OPERATOR-B']);
     assert.equal(await page.getByRole('region', { name: 'Failure filters' }).count(), 1);
@@ -1543,6 +1560,38 @@ try {
     await page.getByLabel('Run purpose filter', { exact: true }).selectOption('production');
     await lastFailuresRequestsMatch({ purpose: 'production', wavelength_mode: null, station: null, operator: null, switch_model: null }, 'the reset filters');
     check('Failures header Period, Run purpose and filters are live, stay in sync with the replacement range, and apply to every live panel');
+
+    const waitFor = async (predicate, label) => {
+      for (let attempt = 0; attempt < 100; attempt += 1) { if (predicate()) return; await page.waitForTimeout(50); }
+      assert.fail(label);
+    };
+    const periodEndpoints = failureEndpoints.slice(0, 4);
+    const periodRequestsAre = (start, end) => periodEndpoints.every(requests => {
+      const last = requests.at(-1)?.searchParams;
+      return last?.get('period') === 'custom' && last.get('start_date') === start && last.get('end_date') === end;
+    });
+    await periodSelect.selectOption('custom');
+    const failuresRange = page.getByRole('group', { name: 'Custom date range' });
+    await failuresRange.waitFor();
+    await page.getByRole('group', { name: 'Live replacement range' }).getByRole('button', { name: 'Custom', exact: true }).and(page.locator('[aria-pressed="true"]')).waitFor();
+    await failuresRange.getByLabel('From').fill('2026-11-02');
+    await failuresRange.getByLabel('To').fill('2026-11-08');
+    await waitFor(() => periodRequestsAre('2026-11-02', '2026-11-08'), 'Failures period panels did not request the custom range');
+    await waitFor(() => replacementActivityRequests.at(-1)?.searchParams.get('start_date') === '2026-11-02' && replacementActivityRequests.at(-1)?.searchParams.get('end_date') === '2026-11-08', 'Replacement activity did not request the custom range');
+    assert.equal(replacementActivityRequests.at(-1).searchParams.has('period'), false);
+    await page.getByText('units finished in Nov 2 – Nov 8, 2026', { exact: false }).waitFor();
+    await page.getByText('Custom range · Nov 2 to Nov 8, 2026', { exact: true }).waitFor();
+    const failuresRequestCount = unitStatusRequests.length;
+    await failuresRange.getByLabel('From').fill('2026-11-10');
+    await failuresRange.getByRole('alert').filter({ hasText: 'From must be on or before To.' }).waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(unitStatusRequests.length, failuresRequestCount);
+    assert.equal(unitStatusRequests.at(-1).searchParams.get('start_date'), '2026-11-02');
+    await periodSelect.selectOption('month');
+    await waitFor(() => periodEndpoints.every(requests => requests.at(-1)?.searchParams.get('period') === 'last_30_days' && !requests.at(-1).searchParams.has('start_date')), 'Failures did not return to Last 30 days');
+    await waitFor(() => !replacementActivityRequests.at(-1)?.searchParams.has('start_date'), 'Replacement activity kept the custom dates');
+    assert.equal(await failuresRange.count(), 0);
+    check('Failures custom date range sends inclusive Pacific dates to every period panel and replacement activity, refuses an inverted range, and clears on a fixed period');
   }
   await visit('/');
 
@@ -1580,6 +1629,29 @@ try {
   assert.equal((await overviewPurposeState(page, /^Production /)).pressed, 'true');
   check('Range and purpose filters update summary; final purpose cannot be deselected');
 
+  {
+    const waitFor = async (predicate, label) => {
+      for (let attempt = 0; attempt < 100; attempt += 1) { if (predicate()) return; await page.waitForTimeout(50); }
+      assert.fail(label);
+    };
+    await setOverviewRange(page, 'custom');
+    const overviewRange = page.getByRole('group', { name: 'Custom date range' });
+    await overviewRange.getByLabel('From').fill('2026-11-02');
+    await overviewRange.getByLabel('To').fill('2026-11-08');
+    const sentDates = url => url?.searchParams.get('start_date') === '2026-11-02' && url.searchParams.get('end_date') === '2026-11-08';
+    await waitFor(() => sentDates(channelActivityRequests.at(-1)) && !channelActivityRequests.at(-1).searchParams.has('period'), 'Channel activity did not request the custom dates');
+    await waitFor(() => sentDates(recentFinishedRequests.at(-1)) && recentFinishedRequests.at(-1).searchParams.get('period') === 'custom', 'Recently finished did not request the custom period');
+    await waitFor(() => sentDates(unitTestTimeRequests.at(-1)) && unitTestTimeRequests.at(-1).searchParams.get('period') === 'custom', 'Unit test time did not request the custom period');
+    await page.getByText('Nov 2 – Nov 8, 2026', { exact: false }).first().waitFor();
+    await overviewRange.getByLabel('To').fill('2099-01-01');
+    await overviewRange.getByRole('alert').filter({ hasText: 'To cannot be after today.' }).waitFor();
+    assert.ok(sentDates(channelActivityRequests.at(-1)));
+    await setOverviewRange(page, 'week');
+    await waitFor(() => !channelActivityRequests.at(-1)?.searchParams.has('start_date') && recentFinishedRequests.at(-1)?.searchParams.get('period') === 'this_week', 'Overview did not return to This week');
+    await page.getByRole('region', { name: 'Key metrics' }).getByText('8,184', { exact: false }).first().waitFor();
+    check('Overview custom date range requests the custom period from every live panel, refuses a future end date, and clears on a fixed period');
+  }
+
   const liveHistogramLabel = await page.getByRole('img', { name: /^Histogram of/ }).getAttribute('aria-label');
   assert.equal(await page.getByRole('heading', { name: 'Insertion-loss test time by configuration', exact: true }).count(), 0);
   check('Overview has no separate configuration table');
@@ -1608,7 +1680,7 @@ try {
   await assertText(page.getByText('Newest first. Finished means passing', { exact: false }), 'not a final manufacturing disposition');
   assert.equal(recentFinishedRequests.at(-1).searchParams.get('period'), 'last_30_days');
   assert.equal(recentFinishedRequests.at(-1).searchParams.getAll('purpose').join(','), 'production');
-  // Last 30 days covers complete Pacific dates only, so DEMO-LIVE-701 (finished today) is not in it.
+  // The synthetic Last 30 days window ends before DEMO-LIVE-701 finished, so it is not in it.
   assert.equal(await table.locator('tbody tr').count(), 2);
   await assertText(table, 'Yesterday 16:40');
   await assertText(table, 'Nov 18 09:05');
@@ -1719,7 +1791,7 @@ try {
     await page.getByRole('heading', { name: 'Live unit lookup' }).waitFor();
     const filterRow = page.getByRole('group', { name: 'Unit search filters' });
     await filterRow.waitFor();
-    assert.deepEqual(await filterRow.getByLabel('Period filter', { exact: true }).locator('option').allTextContents(), ['Any time', 'Last 30 days', 'This week', 'Yesterday', 'Today']);
+    assert.deepEqual(await filterRow.getByLabel('Period filter', { exact: true }).locator('option').allTextContents(), ['Any time', 'Last 30 days', 'This week', 'Yesterday', 'Today', 'Custom range']);
     assert.deepEqual(await filterRow.getByLabel('Run purpose filter', { exact: true }).locator('option').allTextContents(), ['All purposes', 'Production', 'Engineering', 'Prod + eng', 'Training', 'Calibration']);
     assert.deepEqual(await filterRow.getByLabel('Channels filter', { exact: true }).locator('option').allTextContents().then(names => names.slice(0, 1)), ['All channels']);
     assert.equal(await filterRow.getByLabel('Operator filter', { exact: true }).locator('option').nth(1).textContent(), 'Operator DEMO-OPERATOR-A');
@@ -1753,6 +1825,15 @@ try {
     unitSearchMode = 'connected';
     await filterRow.getByRole('button', { name: 'Clear filters' }).click();
     await lastSearchMatches({ q: 'DEMO', station: null, period: null, switch_model: null, purpose: '' }, 'the cleared filters');
+    assert.deepEqual([...unitSearchRequests.at(-1).searchParams.keys()], ['q']);
+    await filterRow.getByLabel('Period filter', { exact: true }).selectOption('custom');
+    const unitRange = filterRow.getByRole('group', { name: 'Custom date range' });
+    await unitRange.getByLabel('From').fill('2026-11-02');
+    await unitRange.getByLabel('To').fill('2026-11-08');
+    await lastSearchMatches({ q: 'DEMO', period: 'custom', start_date: '2026-11-02', end_date: '2026-11-08' }, 'the custom range');
+    await page.getByRole('list', { name: 'Matching live units' }).waitFor();
+    await filterRow.getByRole('button', { name: 'Clear filters' }).click();
+    await lastSearchMatches({ q: 'DEMO', period: null, start_date: null, end_date: null }, 'the cleared custom range');
     assert.deepEqual([...unitSearchRequests.at(-1).searchParams.keys()], ['q']);
     await page.getByRole('list', { name: 'Matching live units' }).waitFor();
     assert.equal(await filterRow.getByRole('button', { name: 'Clear filters' }).isDisabled(), true);

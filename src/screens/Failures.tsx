@@ -6,6 +6,8 @@ import { css } from '../lib/css';
 import { LiveUnavailable, PanelStatus } from '../components/LiveStatus';
 import { liveIssueFromError, NOT_CONNECTED, type LiveIssue } from '../lib/liveStatus';
 import { LiveReplacementActivityPanel, type LiveReplacementRange } from '../components/LiveReplacementActivityPanel';
+import { CustomRangeInputs } from '../components/CustomRangeInputs';
+import { defaultCustomRange, formatCustomPeriod, periodEchoMatches, type CustomPeriod, type PeriodRequest } from '../lib/api/period';
 import { loadUnitStatus, type UnitStatus, type UnitStatusConnectedResponse } from '../lib/api/unitStatus';
 import { loadRecommendationUsage, type RecommendationUsageConnectedResponse } from '../lib/api/recommendationUsage';
 import { loadFailureConcentration, topConcentration, type FailureConcentrationConnectedResponse } from '../lib/api/failureConcentration';
@@ -18,13 +20,13 @@ import { onApplySavedView, publishPageView } from '../lib/savedViews';
 import type { Purpose } from '../types';
 import { loadUnitOutcomesWeekly, unitOutcomeGeometry, UNIT_OUTCOMES_EXCLUDED_KEYS, type UnitOutcomesExcludedKey, type UnitOutcomesWeeklyConnectedResponse } from '../lib/api/unitOutcomesWeekly';
 
-const STATUS_PERIOD: Record<LiveReplacementRange, 'today' | 'yesterday' | 'this_week' | 'last_30_days'> = {
+const STATUS_PERIOD: Record<Exclude<LiveReplacementRange, 'custom'>, 'today' | 'yesterday' | 'this_week' | 'last_30_days'> = {
   today: 'today', yesterday: 'yesterday', week: 'this_week', month: 'last_30_days',
 };
-const RANGE_LABEL: Record<LiveReplacementRange, string> = {
+const RANGE_LABEL: Record<Exclude<LiveReplacementRange, 'custom'>, string> = {
   today: 'Today', yesterday: 'Yesterday', week: 'This week', month: 'Last 30 days',
 };
-const HISTOGRAM_RANGE_LABEL: Record<LiveReplacementRange, string> = {
+const HISTOGRAM_RANGE_LABEL: Record<Exclude<LiveReplacementRange, 'custom'>, string> = {
   today: 'today', yesterday: 'yesterday', week: 'this week', month: 'in the last 30 days',
 };
 const PURPOSE_CHOICES = [
@@ -39,19 +41,20 @@ type PurposeChoice = typeof PURPOSE_CHOICES[number]['key'];
 const PERIOD_CHOICES: { value: LiveReplacementRange; label: string }[] = [
   { value: 'month', label: 'Last 30 days' }, { value: 'week', label: 'This week' },
   { value: 'yesterday', label: 'Yesterday' }, { value: 'today', label: 'Today' },
+  { value: 'custom', label: 'Custom range' },
 ];
 const HEADER_SELECT_STYLE = "min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13.5px;font-weight:500";
 const PACIFIC_DATE = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric' });
 const PACIFIC_YEAR = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric' });
 
 // "Last 30 days · Oct 25 to Nov 23, 2026" from a live period; the end bound is exclusive.
-function livePeriodHeader(range: LiveReplacementRange, period: { start_utc: string; end_utc: string }): string {
+function livePeriodHeader(label: string, period: { start_utc: string; end_utc: string }): string {
   const start = new Date(period.start_utc);
   const end = new Date(Math.max(Date.parse(period.start_utc), Date.parse(period.end_utc) - 1));
   const startText = PACIFIC_DATE.format(start);
   const endText = PACIFIC_DATE.format(end);
   const year = PACIFIC_YEAR.format(end);
-  return `${RANGE_LABEL[range]} · ${startText === endText ? `${endText}, ${year}` : `${startText} to ${endText}, ${year}`}`;
+  return `${label} · ${startText === endText ? `${endText}, ${year}` : `${startText} to ${endText}, ${year}`}`;
 }
 
 const FAILING_STATUS: UnitStatus[] = ['failing_no_measured_recovery', 'failing_needs_analysis', 'failing_recovery_available'];
@@ -82,6 +85,10 @@ export default function Failures() {
  const [issues, setIssues] = useState<Partial<Record<FailurePanel, LiveIssue>>>({});
  const [retry, setRetry] = useState(0);
  const [liveRange, setLiveRange] = useState<LiveReplacementRange>('month');
+ const [customRange, setCustomRange] = useState<CustomPeriod>(defaultCustomRange);
+ const periodRequest = useMemo<PeriodRequest>(() => liveRange === 'custom' ? customRange : STATUS_PERIOD[liveRange], [customRange, liveRange]);
+ const rangeLabel = liveRange === 'custom' ? formatCustomPeriod(customRange) : RANGE_LABEL[liveRange];
+ const rangePhrase = liveRange === 'custom' ? `in ${formatCustomPeriod(customRange)}` : HISTOGRAM_RANGE_LABEL[liveRange];
  const [unitStatus, setUnitStatus] = useState<UnitStatusConnectedResponse | null>(null);
  const [unitStatusRefresh, setUnitStatusRefresh] = useState(0);
  const [liveChannelCount, setLiveChannelCount] = useState<LiveChannelCount>('all');
@@ -117,7 +124,7 @@ export default function Failures() {
  const accent = ACCENT;
  useEffect(() => {
    const controller = new AbortController();
-   loadUnitStatus(STATUS_PERIOD[liveRange], purposes, controller.signal, filters)
+   loadUnitStatus(periodRequest, purposes, controller.signal, filters)
      .then(result => {
        if (result.data_source !== 'test_database') {
          setUnitStatus(null);
@@ -130,10 +137,10 @@ export default function Failures() {
      })
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) { setUnitStatus(null); failed('unitStatus', liveIssueFromError(error)); } });
    return () => controller.abort();
- }, [filters, liveRange, purposes, retry, unitStatusRefresh]);
+ }, [filters, periodRequest, purposes, retry, unitStatusRefresh]);
  useEffect(() => {
    const controller = new AbortController();
-   loadRecommendationUsage(STATUS_PERIOD[liveRange], purposes, controller.signal, filters)
+   loadRecommendationUsage(periodRequest, purposes, controller.signal, filters)
      .then(result => {
        if (result.data_source !== 'test_database') { setRecommendationUsage(null); failed('recommendationUsage', NOT_CONNECTED); return; }
        setRecommendationUsage(result);
@@ -141,10 +148,10 @@ export default function Failures() {
      })
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) { setRecommendationUsage(null); failed('recommendationUsage', liveIssueFromError(error)); } });
    return () => controller.abort();
- }, [filters, liveRange, purposes, recommendationUsageRefresh, retry]);
+ }, [filters, periodRequest, purposes, recommendationUsageRefresh, retry]);
  useEffect(() => {
    const controller = new AbortController();
-   loadFailureConcentration(STATUS_PERIOD[liveRange], purposes, controller.signal, filters)
+   loadFailureConcentration(periodRequest, purposes, controller.signal, filters)
      .then(result => {
        if (result.data_source !== 'test_database') { setFailureConcentration(null); failed('failureConcentration', NOT_CONNECTED); return; }
        setFailureConcentration(result);
@@ -152,10 +159,10 @@ export default function Failures() {
      })
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) { setFailureConcentration(null); failed('failureConcentration', liveIssueFromError(error)); } });
    return () => controller.abort();
- }, [failureConcentrationRefresh, filters, liveRange, purposes, retry]);
+ }, [failureConcentrationRefresh, filters, periodRequest, purposes, retry]);
  useEffect(() => {
    const controller = new AbortController();
-   loadFailureKpis(STATUS_PERIOD[liveRange], purposes, controller.signal, filters)
+   loadFailureKpis(periodRequest, purposes, controller.signal, filters)
      .then(result => {
        if (result.data_source !== 'test_database') { setFailureKpis(null); failed('failureKpis', NOT_CONNECTED); return; }
        setFailureKpis(result);
@@ -163,7 +170,7 @@ export default function Failures() {
      })
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) { setFailureKpis(null); failed('failureKpis', liveIssueFromError(error)); } });
    return () => controller.abort();
- }, [failureKpisRefresh, filters, liveRange, purposes, retry]);
+ }, [failureKpisRefresh, filters, periodRequest, purposes, retry]);
  useEffect(() => {
    const controller = new AbortController();
    loadUnitOutcomesWeekly(purposes, controller.signal, filters)
@@ -175,9 +182,9 @@ export default function Failures() {
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) { setUnitOutcomes(null); failed('unitOutcomes', liveIssueFromError(error)); } });
    return () => controller.abort();
  }, [filters, purposes, unitOutcomesRefresh, retry]);
- const liveKpis = failureKpis && failureKpis.period.key === STATUS_PERIOD[liveRange] ? failureKpis : null;
+ const liveKpis = failureKpis && periodEchoMatches(failureKpis.period, periodRequest) ? failureKpis : null;
  const liveKpiTiles = liveKpis ? failureKpiTiles(liveKpis, String(accent)) : null;
- const headerPeriod = liveKpis?.period ?? (failureConcentration?.period.key === STATUS_PERIOD[liveRange] ? failureConcentration.period : null);
+ const headerPeriod = liveKpis?.period ?? (failureConcentration && periodEchoMatches(failureConcentration.period, periodRequest) ? failureConcentration.period : null);
  const clearLive = (outcomes: boolean) => {
    setUnitStatus(null);
    setRecommendationUsage(null);
@@ -190,6 +197,10 @@ export default function Failures() {
    clearLive(false);
    setLiveRange(range);
  };
+ const changeCustomRange = (range: CustomPeriod) => {
+   clearLive(false);
+   setCustomRange(range);
+ };
  const changePurpose = (key: PurposeChoice) => {
    clearLive(true);
    setPurposeChoice(key);
@@ -199,8 +210,8 @@ export default function Failures() {
    setFilters(current => ({ ...current, [key]: value }));
  };
  useEffect(() => {
-   publishPageView('failures', { range: liveRange, purposes: [...purposes], filters });
- }, [filters, liveRange, purposes]);
+   publishPageView('failures', { range: liveRange, ...(liveRange === 'custom' ? { custom: customRange } : {}), purposes: [...purposes], filters });
+ }, [customRange, filters, liveRange, purposes]);
  useEffect(() => () => publishPageView('failures', null), []);
  useEffect(() => onApplySavedView('failures', view => {
    // Failures offers fixed purpose choices; a view saved here always matches one of them.
@@ -212,6 +223,7 @@ export default function Failures() {
    setUnitOutcomes(null);
    setIssues(current => ({ filters: current.filters }));
    setLiveRange(view.range);
+   if (view.custom) setCustomRange({ ...view.custom });
    setPurposeChoice(match?.key ?? 'production');
    setFilters({ ...view.filters });
  }), []);
@@ -270,10 +282,10 @@ export default function Failures() {
      excluded: selectedUnits.filter(unit => unit.status === 'review_required' || unit.status === 'not_evaluated').length,
      caption: evaluated.length === 0
        ? 'No evaluated units in this range.'
-       : `${evaluated.length.toLocaleString('en-US')} evaluated ${evaluated.length === 1 ? 'unit' : 'units'} tested ${HISTOGRAM_RANGE_LABEL[liveRange]} · ${failing.toLocaleString('en-US')} currently failing.`,
+       : `${evaluated.length.toLocaleString('en-US')} evaluated ${evaluated.length === 1 ? 'unit' : 'units'} tested ${rangePhrase} · ${failing.toLocaleString('en-US')} currently failing.`,
      aria: `Histogram of currently failing channels per unit: ${counts[0]} ${counts[0] === 1 ? 'unit' : 'units'} with none, ${counts[1]} with 1, ${counts[2]} with 2, ${counts[3]} with 3, ${counts[4]} with 4, ${counts[5]} with 5, ${counts[6]} with 6, ${counts[7]} with 7 or more.`,
    };
- }, [liveChannelCount, liveChannelCountOptions, liveRange, unitStatus]);
+ }, [liveChannelCount, liveChannelCountOptions, rangePhrase, unitStatus]);
  const liveReasons = useMemo(
    () => unitStatus ? groupFailingUnitReasons(unitStatus.units) : null,
    [unitStatus],
@@ -297,7 +309,7 @@ export default function Failures() {
 
     <header style={css("display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px")}>
       <div style={css("display:flex;flex-direction:column;gap:4px")}>
-        <span style={css("font-size:12.5px;color:var(--muted);font-weight:500")}>{headerPeriod ? livePeriodHeader(liveRange, headerPeriod) : ''}</span>
+        <span style={css("font-size:12.5px;color:var(--muted);font-weight:500")}>{headerPeriod ? livePeriodHeader(liveRange === 'custom' ? 'Custom range' : rangeLabel, headerPeriod) : ''}</span>
         <h1 style={css("margin:0;font-size:28px;line-height:1.15;font-weight:650;letter-spacing:-0.02em")}>Failures & replacements</h1>
         <p style={css("margin:0;font-size:13.5px;color:var(--muted);max-width:640px")}>How often channels fail, how many get swapped to extra ports, and why some units can't be recovered.</p>
       </div>
@@ -311,6 +323,7 @@ export default function Failures() {
         <label title="Period" style={css("display:flex;align-items:center")}>
           {<select aria-label="Period filter" value={liveRange} onChange={event => changeLiveRange(event.target.value as LiveReplacementRange)} style={css(HEADER_SELECT_STYLE)}>{PERIOD_CHOICES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>}
         </label>
+        {liveRange === 'custom' && <CustomRangeInputs idPrefix="failures-range" value={customRange} onChange={changeCustomRange} />}
         <label title="Run purpose" style={css("display:flex;align-items:center")}>
           {<select aria-label="Run purpose filter" value={purposeChoice} onChange={event => changePurpose(event.target.value as PurposeChoice)} style={css(HEADER_SELECT_STYLE)}>{PURPOSE_CHOICES.map(item => <option key={item.key} value={item.key}>{item.option}</option>)}</select>}
         </label>
@@ -333,13 +346,13 @@ export default function Failures() {
         </>}
     </section>
 
-    <LiveReplacementActivityPanel range={liveRange} onRangeChange={changeLiveRange} switchModel={filters.switch_model} />
+    <LiveReplacementActivityPanel range={liveRange} onRangeChange={changeLiveRange} switchModel={filters.switch_model} custom={customRange} />
 
     {liveKpiTiles ? <>
     <p className="preview-note">{filterOptions ? 'Header Period, Run purpose and filters apply to every live panel; Replacement activity follows Period and Model only. Export CSV is a disabled preview.' : 'The header filters and export are disabled previews.'}</p>
     <section aria-label="Key metrics" id="failure-kpis" data-source="live-failure-kpis" style={css("display:flex;flex-direction:column;gap:8px")}>
       <div style={css("display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px")}>
-        <span style={css("display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;color:var(--muted)")}><span className="live-unit-badge">Live · test database</span>{purposeText} units finished {HISTOGRAM_RANGE_LABEL[liveRange]}; retests are run-channels with activity in the range.{liveKpis?.incomplete && <span style={css("color:var(--warn-fg)")}>Bounded cohort is incomplete.</span>}</span>
+        <span style={css("display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;color:var(--muted)")}><span className="live-unit-badge">Live · test database</span>{purposeText} units finished {rangePhrase}; retests are run-channels with activity in the range.{liveKpis?.incomplete && <span style={css("color:var(--warn-fg)")}>Bounded cohort is incomplete.</span>}</span>
         <button type="button" aria-label="Refresh key metrics" onClick={() => setFailureKpisRefresh(value => value + 1)} style={css("min-height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink2);font-size:10.5px;font-weight:600")}>Refresh</button>
       </div>
       <div style={css("display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px")}>
@@ -397,7 +410,7 @@ export default function Failures() {
         <div style={css("display:flex;flex-direction:column;gap:3px")}>
           <h2 style={css("margin:0;font-size:16px;font-weight:600")}>Why failing units aren't recovered</h2>
           {liveReasons && <span className="live-unit-badge" style={css("align-self:flex-start;font-size:10px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;padding:3px 8px;border-radius:999px;background:color-mix(in srgb,var(--accent) 10%,var(--panel));color:var(--accent-ink)")}>Live · test database</span>}
-          {liveReasons && <span style={css("font-size:12.5px;color:var(--muted)")}>{`${liveReasons.total.toLocaleString('en-US')} currently failing ${liveReasons.total === 1 ? 'unit' : 'units'} ${HISTOGRAM_RANGE_LABEL[liveRange]}, by each unit's latest saved analysis.`}</span>}
+          {liveReasons && <span style={css("font-size:12.5px;color:var(--muted)")}>{`${liveReasons.total.toLocaleString('en-US')} currently failing ${liveReasons.total === 1 ? 'unit' : 'units'} ${rangePhrase}, by each unit's latest saved analysis.`}</span>}
         </div>
         {liveReasons?.total === 0 && <p style={css("margin:0;padding:12px 0;border-top:1px solid var(--line2);font-size:12.5px;color:var(--muted)")}>No currently failing units in this range.</p>}
         {!liveReasons && <PanelStatus state={panelState('unitStatus')} onRetry={refreshUnitStatus} />}
@@ -454,7 +467,7 @@ export default function Failures() {
           <div style={css("display:flex;flex-direction:column;gap:3px")}>
             <h2 style={css("margin:0;font-size:16px;font-weight:600")}>Where failures concentrate</h2>
             <span style={css("font-size:12.5px;color:var(--muted)")}>Logical channel is the front-panel position; physical port is the switch output behind it.</span>
-            {failureConcentration && <span style={css("font-size:11.5px;color:var(--muted)")}>Failed first observations, {HISTOGRAM_RANGE_LABEL[liveRange]} · {failureConcentration.totals.failed.toLocaleString('en-US')} of {failureConcentration.totals.observed.toLocaleString('en-US')} failed.</span>}
+            {failureConcentration && <span style={css("font-size:11.5px;color:var(--muted)")}>Failed first observations, {rangePhrase} · {failureConcentration.totals.failed.toLocaleString('en-US')} of {failureConcentration.totals.observed.toLocaleString('en-US')} failed.</span>}
           </div>
           {failureConcentration && <div style={css("display:flex;align-items:center;gap:8px")}>
             <span style={css("font-size:10px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;padding:3px 8px;border-radius:999px;background:color-mix(in srgb,var(--accent) 10%,var(--panel));color:var(--accent-ink)")}>Live · test database</span>
@@ -485,7 +498,7 @@ export default function Failures() {
     <section aria-label="Recommendation usage" style={css("background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-wrap:wrap;gap:18px 28px;align-items:center")}>
       <div style={css("flex:1 1 260px;display:flex;flex-direction:column;gap:3px")}>
         <h2 style={css("margin:0;font-size:16px;font-weight:600")}>Are operators following the analysis?</h2>
-        <span style={css("font-size:12.5px;color:var(--muted)")}>{recommendationUsage ? `Saved recommendations from analyses in ${RANGE_LABEL[liveRange]} · replacement links recorded through now.` : 'Recommended swaps that were recorded as replacements.'}</span>
+        <span style={css("font-size:12.5px;color:var(--muted)")}>{recommendationUsage ? `Saved recommendations from analyses in ${rangeLabel} · replacement links recorded through now.` : 'Recommended swaps that were recorded as replacements.'}</span>
         {recommendationUsage && <span style={css("align-self:flex-start;margin-top:3px;font-size:10px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;padding:3px 8px;border-radius:999px;background:color-mix(in srgb,var(--accent) 10%,var(--panel));color:var(--accent-ink)")}>Live · test database</span>}
         {recommendationUsage && <button type="button" onClick={refreshRecommendationUsage} className="lnk" style={css("align-self:flex-start;min-height:28px;border:0;background:transparent;padding:0;font-size:12px")}>Refresh</button>}
       </div>

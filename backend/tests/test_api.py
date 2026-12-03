@@ -512,61 +512,66 @@ def test_openapi_matches_error_and_query_contracts(client):
         "station",
         "operator",
     }
+    custom_dates = {"start_date", "end_date"}
     channel_activity = spec["paths"]["/api/v1/reporting/channel-activity"]["get"]
-    assert {parameter["name"] for parameter in channel_activity["parameters"]} == shared_filters
+    assert {parameter["name"] for parameter in channel_activity["parameters"]} == (
+        shared_filters | custom_dates
+    )
     assert channel_activity["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     failure_rate = spec["paths"]["/api/v1/reporting/failure-rate"]["get"]
-    assert {parameter["name"] for parameter in failure_rate["parameters"]} == shared_filters
+    assert {parameter["name"] for parameter in failure_rate["parameters"]} == (
+        shared_filters | custom_dates
+    )
     assert failure_rate["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     failure_wavelengths = spec["paths"]["/api/v1/reporting/failure-wavelengths"]["get"]
     assert {parameter["name"] for parameter in failure_wavelengths["parameters"]} == (
-        shared_filters | {"period"}
+        shared_filters | custom_dates | {"period"}
     )
     assert failure_wavelengths["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     failure_kpis = spec["paths"]["/api/v1/reporting/failure-kpis"]["get"]
     assert {parameter["name"] for parameter in failure_kpis["parameters"]} == (
-        shared_filters | {"period"}
+        shared_filters | custom_dates | {"period"}
     )
     assert failure_kpis["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     replacement_activity = spec["paths"]["/api/v1/reporting/replacement-activity"]["get"]
-    assert {parameter["name"] for parameter in replacement_activity["parameters"]} == {
-        "switch_model"
-    }
+    assert {parameter["name"] for parameter in replacement_activity["parameters"]} == (
+        {"switch_model"} | custom_dates
+    )
     assert replacement_activity["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     unit_status = spec["paths"]["/api/v1/reporting/unit-status"]["get"]
     assert {parameter["name"] for parameter in unit_status["parameters"]} == (
-        shared_filters | {"period"}
+        shared_filters | custom_dates | {"period"}
     )
     assert unit_status["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     unit_test_time = spec["paths"]["/api/v1/reporting/unit-test-time"]["get"]
     assert {parameter["name"] for parameter in unit_test_time["parameters"]} == (
-        shared_filters | {"period"}
+        shared_filters | custom_dates | {"period"}
     )
     assert unit_test_time["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     recent_finished = spec["paths"]["/api/v1/reporting/recent-finished-units"]["get"]
     assert {parameter["name"] for parameter in recent_finished["parameters"]} == (
-        shared_filters | {"period"}
+        shared_filters | custom_dates | {"period"}
     )
     assert recent_finished["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
     }
     recent_tested = spec["paths"]["/api/v1/reporting/recent-tested-units"]["get"]
     assert {parameter["name"] for parameter in recent_tested["parameters"]} == (
-        shared_filters | {"period"}
+        shared_filters | custom_dates | {"period"}
     )
     assert recent_tested["responses"]["503"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ReportingFailureResponse"
@@ -578,11 +583,11 @@ def test_openapi_matches_error_and_query_contracts(client):
     }
     failure_concentration = spec["paths"]["/api/v1/reporting/failure-concentration"]["get"]
     assert {parameter["name"] for parameter in failure_concentration["parameters"]} == (
-        shared_filters | {"period"}
+        shared_filters | custom_dates | {"period"}
     )
     recommendation_usage = spec["paths"]["/api/v1/reporting/recommendation-usage"]["get"]
     assert {parameter["name"] for parameter in recommendation_usage["parameters"]} == (
-        shared_filters | {"period"}
+        shared_filters | custom_dates | {"period"}
     )
     configuration = spec["paths"]["/api/v1/reporting/test-time-by-configuration"]["get"]
     assert {parameter["name"] for parameter in configuration["parameters"]} == {
@@ -596,6 +601,6 @@ def test_openapi_matches_error_and_query_contracts(client):
     }
     unit_search = spec["paths"]["/api/v1/units/search"]["get"]
     assert {parameter["name"] for parameter in unit_search["parameters"]} == (
-        shared_filters | {"q", "period"}
+        shared_filters | custom_dates | {"q", "period"}
     )
     assert all(not parameter.get("required", False) for parameter in unit_search["parameters"])

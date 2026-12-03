@@ -1,5 +1,6 @@
 import type { Purpose } from '../../types';
 import { RUN_PURPOSES, RunActivityClientError } from './runActivity';
+import { isIsoDate, type CustomPeriod } from './period';
 import { appendReportFilters, filterEchoMatches, isReportFilterEcho, type ReportFilterEcho, type ReportFilters } from './reportFilters';
 
 export const CHANNEL_ACTIVITY_PERIODS = ['today', 'yesterday', 'this_week', 'last_30_days'] as const;
@@ -30,7 +31,7 @@ export interface ChannelActivityConnectedResponse {
   extracted_at_utc: string;
   timezone: 'America/Los_Angeles';
   filters: ReportFilterEcho;
-  periods: Record<ChannelActivityPeriodKey, ChannelActivityPeriod>;
+  periods: Record<ChannelActivityPeriodKey, ChannelActivityPeriod> & { custom?: ChannelActivityPeriod & CustomPeriod };
   daily: ChannelActivityDay[];
   incomplete: boolean;
 }
@@ -73,6 +74,8 @@ function isPeriod(value: unknown, day: boolean): value is ChannelActivityDay | C
   return !day || (typeof value.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.date));
 }
 
+const isPeriodWithoutDates = (value: Record<string, unknown>) => isPeriod(Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'start_date' && key !== 'end_date')), false);
+
 const isFilters = isReportFilterEcho;
 
 export function isChannelActivityConnectedResponse(value: unknown): value is ChannelActivityConnectedResponse {
@@ -80,7 +83,10 @@ export function isChannelActivityConnectedResponse(value: unknown): value is Cha
   if (value.data_source !== 'test_database' || !['verified', 'encrypted_unverified'].includes(value.tls as string)) return false;
   if (!isUtcTimestamp(value.extracted_at_utc) || value.timezone !== 'America/Los_Angeles' || typeof value.incomplete !== 'boolean' || !isFilters(value.filters)) return false;
   const periods = value.periods;
-  if (!isRecord(periods) || !hasExactKeys(periods, CHANNEL_ACTIVITY_PERIODS) || !CHANNEL_ACTIVITY_PERIODS.every(key => isPeriod(periods[key], false))) return false;
+  if (!isRecord(periods) || !CHANNEL_ACTIVITY_PERIODS.every(key => isPeriod(periods[key], false))) return false;
+  const customEntry = periods.custom;
+  if (!hasExactKeys(periods, customEntry === undefined ? CHANNEL_ACTIVITY_PERIODS : [...CHANNEL_ACTIVITY_PERIODS, 'custom'])) return false;
+  if (customEntry !== undefined && !(isRecord(customEntry) && isPeriodWithoutDates(customEntry) && isIsoDate(customEntry.start_date) && isIsoDate(customEntry.end_date) && customEntry.start_date <= customEntry.end_date)) return false;
   const daily = value.daily;
   if (!Array.isArray(daily) || daily.length !== 31 || !daily.every(day => isPeriod(day, true))) return false;
   const typedDaily = daily as ChannelActivityDay[];
@@ -100,6 +106,7 @@ export async function loadChannelActivity(
   purposes: readonly Purpose[],
   filters: ReportFilters,
   signal: AbortSignal,
+  custom: CustomPeriod | null = null,
 ): Promise<ChannelActivityResult> {
   if (purposes.length < 1 || purposes.length > RUN_PURPOSES.length || new Set(purposes).size !== purposes.length || purposes.some(purpose => !RUN_PURPOSES.includes(purpose))) {
     throw new RunActivityClientError('invalid_response');
@@ -107,6 +114,7 @@ export async function loadChannelActivity(
   const query = new URLSearchParams();
   purposes.forEach(purpose => query.append('purpose', purpose));
   appendReportFilters(query, filters);
+  if (custom !== null) { query.set('start_date', custom.start_date); query.set('end_date', custom.end_date); }
   const response = await fetch(`/api/v1/reporting/channel-activity?${query}`, { signal, headers: { Accept: 'application/json' } });
   const body = await readJson(response);
   if (response.status === 503) {
@@ -117,6 +125,9 @@ export async function loadChannelActivity(
   if (!response.ok) throw new RunActivityClientError(response.status >= 500 ? 'unreachable' : 'request_failed');
   if (isRecord(body) && hasExactKeys(body, ['data_source']) && body.data_source === 'not_connected') return { data_source: 'not_connected' };
   if (!isChannelActivityConnectedResponse(body)) throw new RunActivityClientError('invalid_response');
+  if (custom === null ? body.periods.custom !== undefined : !(body.periods.custom && body.periods.custom.start_date === custom.start_date && body.periods.custom.end_date === custom.end_date)) {
+    throw new RunActivityClientError('invalid_response');
+  }
   if (!filterEchoMatches(body.filters, purposes, filters)) {
     throw new RunActivityClientError('invalid_response');
   }

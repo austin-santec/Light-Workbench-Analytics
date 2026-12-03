@@ -1,10 +1,13 @@
 import { NO_FILTERS, validReportFilters, type ReportFilters } from './api/reportFilters';
+import { formatCustomPeriod, isPeriodRequest, type CustomPeriod } from './api/period';
 import { PURPOSES } from './presentation';
 import type { Purpose, TimeRange } from '../types';
 
 // Saved views for Overview and Failures: a named range + run purposes + shared filters, kept only in this browser, one list per page.
 export interface OverviewView {
   range: TimeRange;
+  /** Pacific inclusive dates; set only when range is custom. */
+  custom?: CustomPeriod;
   purposes: Purpose[];
   filters: ReportFilters;
 }
@@ -21,8 +24,19 @@ export const SAVED_VIEWS_LIMIT = 12;
 const changeEvent = (scope: ViewScope) => `lwa-saved-views-change-${scope}`;
 const applyEvent = (scope: ViewScope) => `lwa-apply-saved-view-${scope}`;
 const currentEvent = (scope: ViewScope) => `lwa-page-view-${scope}`;
-const RANGES: readonly TimeRange[] = ['today', 'yesterday', 'week', 'month'];
-const RANGE_LABEL: Record<TimeRange, string> = { today: 'Today', yesterday: 'Yesterday', week: 'This week', month: 'Last 30 days' };
+const RANGES: readonly TimeRange[] = ['today', 'yesterday', 'week', 'month', 'custom'];
+const RANGE_LABEL: Record<Exclude<TimeRange, 'custom'>, string> = { today: 'Today', yesterday: 'Yesterday', week: 'This week', month: 'Last 30 days' };
+
+function rangeLabel(view: OverviewView): string {
+  return view.range === 'custom' ? (view.custom ? formatCustomPeriod(view.custom) : 'Custom range') : RANGE_LABEL[view.range];
+}
+
+function validCustom(value: unknown, range: unknown): boolean {
+  if (range !== 'custom') return value === undefined;
+  return isRecord(value) && Object.keys(value).sort().join(',') === 'end_date,start_date'
+    && typeof value.start_date === 'string' && typeof value.end_date === 'string'
+    && isPeriodRequest({ start_date: value.start_date, end_date: value.end_date });
+}
 const PURPOSE_LABEL: Record<Purpose, string> = { production: 'Production', engineering: 'Engineering', training: 'Training', calibration: 'Calibration' };
 
 /** Shown until the user saves or deletes a view; deleting them all keeps the list empty. */
@@ -56,6 +70,7 @@ function isSavedView(value: unknown): value is SavedView {
   return typeof value.id === 'string' && value.id.length > 0 && value.id.length <= 64
     && typeof value.name === 'string' && value.name.length > 0 && value.name.length <= 120
     && RANGES.includes(value.range as TimeRange)
+    && validCustom(value.custom, value.range)
     && Array.isArray(purposes) && purposes.length >= 1 && new Set(purposes).size === purposes.length
     && purposes.every(purpose => PURPOSES.includes(purpose as Purpose))
     && Object.keys(filters).sort().join(',') === Object.keys(NO_FILTERS).sort().join(',')
@@ -97,6 +112,7 @@ export function sameView(a: OverviewView, b: OverviewView): boolean {
   const purposesA = normalizedPurposes(a.purposes);
   const purposesB = normalizedPurposes(b.purposes);
   return a.range === b.range
+    && a.custom?.start_date === b.custom?.start_date && a.custom?.end_date === b.custom?.end_date
     && purposesA.length === purposesB.length && purposesA.every((purpose, index) => purpose === purposesB[index])
     && (Object.keys(NO_FILTERS) as (keyof ReportFilters)[]).every(key => a.filters[key] === b.filters[key]);
 }
@@ -113,12 +129,12 @@ export function viewName(view: OverviewView): string {
       : purposes.length === PURPOSES.length ? 'All purposes' : purposes.map(purpose => PURPOSE_LABEL[purpose]).join(' + '),
   ].filter((part): part is string => part !== null);
   if (parts.length === 0) parts.push('Production');
-  return [...parts, RANGE_LABEL[view.range]].join(' · ');
+  return [...parts, rangeLabel(view)].join(' · ');
 }
 
 export function createSavedView(view: OverviewView): SavedView {
   const id = `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  return { id, name: viewName(view), range: view.range, purposes: normalizedPurposes(view.purposes), filters: { ...view.filters } };
+  return { id, name: viewName(view), range: view.range, ...(view.range === 'custom' && view.custom ? { custom: { ...view.custom } } : {}), purposes: normalizedPurposes(view.purposes), filters: { ...view.filters } };
 }
 
 export function onSavedViewsChange(scope: ViewScope, listener: () => void): () => void {
@@ -151,7 +167,7 @@ export function pageViewStore(scope: ViewScope) {
 }
 
 export function applySavedView(scope: ViewScope, view: OverviewView): void {
-  window.dispatchEvent(new CustomEvent<OverviewView>(applyEvent(scope), { detail: { range: view.range, purposes: [...view.purposes], filters: { ...view.filters } } }));
+  window.dispatchEvent(new CustomEvent<OverviewView>(applyEvent(scope), { detail: { range: view.range, ...(view.custom ? { custom: { ...view.custom } } : {}), purposes: [...view.purposes], filters: { ...view.filters } } }));
 }
 
 export function onApplySavedView(scope: ViewScope, listener: (view: OverviewView) => void): () => void {

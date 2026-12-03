@@ -1,7 +1,7 @@
 """Offline channel-activity tests. No test opens a database connection."""
 
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,7 +9,11 @@ from pydantic import ValidationError
 
 from app.api import ReportingAccess, get_extracted_at_utc, get_reporting_access
 from app.reporting.adapter import ReportingError
-from app.reporting.channel_activity import PERIOD_KEYS, compute_channel_activity_boundaries
+from app.reporting.channel_activity import (
+    PERIOD_KEYS,
+    compute_channel_activity_boundaries,
+    resolve_activity_window,
+)
 from app.reporting.models import (
     ChannelActivityCounts,
     ChannelActivityMetrics,
@@ -58,14 +62,15 @@ class FakeChannelActivityRepository:
         return self.result
 
 
-def test_normal_pacific_boundaries_and_30_complete_dates_plus_today():
+def test_normal_pacific_boundaries_last_30_includes_today_and_daily_is_unchanged():
     result = compute_channel_activity_boundaries(EXTRACTED_AT)
     assert result.extracted_at_utc == EXTRACTED_AT
     assert result.periods["today"].start_utc == datetime(2026, 11, 13, 8, tzinfo=UTC)
     assert result.periods["today"].end_utc == EXTRACTED_AT
     assert result.periods["yesterday"].start_utc == datetime(2026, 11, 12, 8, tzinfo=UTC)
-    assert result.periods["last_30_days"].start_utc == datetime(2026, 10, 14, 7, tzinfo=UTC)
-    assert result.periods["last_30_days"].end_utc == datetime(2026, 11, 13, 8, tzinfo=UTC)
+    assert result.periods["last_30_days"].start_utc == datetime(2026, 10, 15, 7, tzinfo=UTC)
+    assert result.periods["last_30_days"].end_utc == EXTRACTED_AT
+    assert result.periods["last_30_days"].partial is True
     assert len(result.daily) == 31
     assert result.daily[0].local_date.isoformat() == "2026-10-14"
     assert result.daily[-1].local_date.isoformat() == "2026-11-13"
@@ -90,7 +95,49 @@ def test_monday_starts_a_new_week_and_sunday_uses_the_previous_monday():
     sunday = compute_channel_activity_boundaries(datetime(2026, 11, 15, 20, tzinfo=UTC))
     expected = datetime(2026, 11, 9, 8, tzinfo=UTC)
     assert monday.periods["this_week"].start_utc == expected
+    assert monday.periods["this_week"].end_utc == datetime(2026, 11, 9, 20, tzinfo=UTC)
     assert sunday.periods["this_week"].start_utc == expected
+
+
+def test_last_30_days_spans_30_local_dates_across_dst():
+    result = compute_channel_activity_boundaries(datetime(2026, 3, 20, 19, tzinfo=UTC))
+    window = result.periods["last_30_days"]
+    assert window.start_utc == datetime(2026, 2, 19, 8, tzinfo=UTC)
+    assert window.end_utc == datetime(2026, 3, 20, 19, tzinfo=UTC)
+    assert window.end_utc - window.start_utc == timedelta(days=29, hours=11)
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "expected_start", "expected_end", "partial"),
+    [
+        (
+            "2026-03-08",
+            "2026-03-08",
+            datetime(2026, 3, 8, 8, tzinfo=UTC),
+            datetime(2026, 3, 9, 7, tzinfo=UTC),
+            False,
+        ),
+        (
+            "2026-11-01",
+            "2026-11-01",
+            datetime(2026, 11, 1, 7, tzinfo=UTC),
+            datetime(2026, 11, 2, 8, tzinfo=UTC),
+            False,
+        ),
+        ("2026-11-13", "2026-11-13", datetime(2026, 11, 13, 8, tzinfo=UTC), EXTRACTED_AT, True),
+    ],
+)
+def test_custom_ranges_use_inclusive_pacific_dates(
+    start, end, expected_start, expected_end, partial
+):
+    window = resolve_activity_window(
+        EXTRACTED_AT, "custom", date.fromisoformat(start), date.fromisoformat(end)
+    )
+    assert (window.start_utc, window.end_utc, window.partial) == (
+        expected_start,
+        expected_end,
+        partial,
+    )
 
 
 def test_exact_local_midnight_produces_an_empty_partial_today_window():
@@ -408,11 +455,33 @@ def test_channel_activity_connected_contract_and_repeated_purposes(application):
     assert result.timezone == "America/Los_Angeles"
     assert result.filters.purpose == ["production", "engineering"]
     assert result.periods["today"].partial is True
-    assert result.periods["last_30_days"].partial is False
+    assert result.periods["last_30_days"].partial is True
     assert len(result.daily) == 31 and result.daily[-1].partial is True
     query, boundaries = fake.calls[0]
     assert query.purposes == ("production", "engineering")
     assert boundaries.extracted_at_utc == EXTRACTED_AT
+
+
+def test_channel_activity_adds_custom_period_only_when_dates_are_given(application):
+    result = metrics()
+    result = result.model_copy(update={"periods": result.periods | {"custom": counts(99)}})
+    fake = FakeChannelActivityRepository(result)
+    application.dependency_overrides[get_reporting_access] = lambda: ReportingAccess(
+        fake, "verified"
+    )
+    application.dependency_overrides[get_extracted_at_utc] = lambda: EXTRACTED_AT
+    with TestClient(application) as client:
+        response = client.get(
+            "/api/v1/reporting/channel-activity",
+            params={"start_date": "2026-11-01", "end_date": "2026-11-13"},
+        )
+    assert response.status_code == 200
+    custom = response.json()["periods"]["custom"]
+    assert custom["start_date"] == "2026-11-01"
+    assert custom["end_date"] == "2026-11-13"
+    assert custom["end_utc"] == "2026-11-13T20:00:00Z"
+    assert custom["partial"] is True
+    assert "start_date" not in response.json()["periods"]["today"]
 
 
 @pytest.mark.parametrize(
@@ -430,6 +499,41 @@ def test_channel_activity_validation_is_sanitized(client, params):
     assert response.status_code == 422
     assert ErrorResponse.model_validate(response.json()).error.code == "validation_error"
     assert "DEMO" not in response.text
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"period": "custom", "start_date": "2026-11-01"},
+        {"period": "custom", "end_date": "2026-11-01"},
+        {"period": "custom", "start_date": "2026-11-02", "end_date": "2026-11-01"},
+        {"period": "custom", "start_date": "2026-11-01", "end_date": "2026-11-14"},
+        {"period": "custom", "start_date": "2025-11-12", "end_date": "2026-11-13"},
+        {"period": "custom", "start_date": "2026-1-01", "end_date": "2026-11-01"},
+        {"period": "today", "start_date": "2026-11-01", "end_date": "2026-11-01"},
+    ],
+)
+def test_custom_period_rejections_are_sanitized(application, params):
+    application.dependency_overrides[get_extracted_at_utc] = lambda: EXTRACTED_AT
+    with TestClient(application) as client:
+        response = client.get("/api/v1/reporting/unit-status", params=params)
+    assert response.status_code == 422
+    assert ErrorResponse.model_validate(response.json()).error.code == "validation_error"
+
+
+def test_custom_period_accepts_exactly_366_dates(application):
+    application.dependency_overrides[get_extracted_at_utc] = lambda: EXTRACTED_AT
+    with TestClient(application) as client:
+        response = client.get(
+            "/api/v1/reporting/unit-status",
+            params={
+                "period": "custom",
+                "start_date": "2025-11-13",
+                "end_date": "2026-11-13",
+            },
+        )
+    assert response.status_code == 200
+    assert response.json() == {"data_source": "not_connected"}
 
 
 def test_channel_activity_failure_is_exact_sanitized_503(application):

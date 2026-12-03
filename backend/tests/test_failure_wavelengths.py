@@ -262,11 +262,18 @@ def test_connected_contract_defaults_period_filters_and_order(application):
     with TestClient(application) as client:
         response = client.get(
             "/api/v1/reporting/failure-wavelengths",
-            params=[("period", "yesterday"), ("purpose", "production"), ("purpose", "engineering")],
+            params=[
+                ("period", "custom"),
+                ("start_date", "2026-11-01"),
+                ("end_date", "2026-11-02"),
+                ("purpose", "production"),
+                ("purpose", "engineering"),
+            ],
         )
     assert response.status_code == 200
     result = FailureWavelengthsConnectedResponse.model_validate(response.json())
-    assert result.period.key == "yesterday" and result.period.partial is False
+    assert result.period.key == "custom" and result.period.partial is False
+    assert result.period.end_date.isoformat() == "2026-11-02"
     assert result.filters.purpose == ["production", "engineering"]
     assert [(pair.wavelength_mode, pair.wavelength_1_nm) for pair in result.pairs] == [
         ("MM", 850),
@@ -274,7 +281,7 @@ def test_connected_contract_defaults_period_filters_and_order(application):
     ]
     assert result.totals.failed == 5 and result.totals.runs == 4
     query, _ = fake.calls[0]
-    assert query.period == "yesterday" and query.purposes == ("production", "engineering")
+    assert query.period == "custom" and query.purposes == ("production", "engineering")
 
 
 @pytest.mark.parametrize(
