@@ -28,6 +28,21 @@ npm.cmd run test:browser
 
 The browser check uses installed Microsoft Edge through `playwright-core`; it does not download a browser. Other environments can set `BROWSER_PATH` to a compatible Chromium executable. `BASE_URL` overrides the test URL; `QA_OUTPUT` overrides ignored `.local/qa/` for screenshots/results. The suite includes keyboard/contrast checks plus isolated delayed/failed imports to verify loading and reload recovery.
 
+## Share on the local network
+
+Owner decision 2026-12-03: coworkers on the same local network may use the app, including the Query console. With the backend running, start the sharing server instead of (or alongside) the dev server:
+
+```powershell
+npm.cmd run share
+```
+
+It builds the app and serves only the built `dist/` folder on port **4173** on every network interface (`--strictPort`: it stops rather than moving to another port if 4173 is taken). Send the **Network** URL it prints, or `http://<this PC's name>:4173/`. Visitors' browsers load the page from this PC; `/api` requests are forwarded to the backend, which stays on `127.0.0.1:8000`, so nobody else connects to the backend or SQL Server directly. Project files are not served: any other path returns the app page.
+
+- Works only while this PC, the backend and the sharing server are running. Stop sharing with Ctrl+C.
+- No login: anyone on the network with the link can see all data and run read-only Query console statements (same row cap, timeout and statement checks).
+- Windows Firewall must allow inbound TCP 4173 on the **Private** profile. On this PC the existing "Node.js JavaScript Runtime" Private-profile rule already allows it; otherwise run once in an administrator PowerShell: `New-NetFirewallRule -DisplayName "Light Workbench Analytics share (4173)" -Direction Inbound -Protocol TCP -LocalPort 4173 -Profile Private -Action Allow`.
+- After pulling frontend changes, restart `npm.cmd run share` so it rebuilds.
+
 ## Backend (independent local process)
 
 Use conventional **64-bit Python 3.12+** (validated with CPython 3.14.7 x64). Keep its environment separate from the production application's Python. From the repository root in Windows PowerShell:
