@@ -1088,6 +1088,23 @@ try {
   assert.equal(await liveUnitTestTime.getByText('95m 00s', { exact: true }).count(), 2);
   await liveUnitTestTime.getByText('100m 00s+', { exact: true }).waitFor();
   await testTimeOutcome.getByRole('button', { name: 'All', exact: true }).click();
+  {
+    const testTimeChannels = liveUnitTestTime.getByRole('group', { name: 'Unit test time front-panel channels' });
+    assert.deepEqual(await testTimeChannels.getByRole('button').allTextContents(), ['All', '24 ch', '36 ch', '48 ch']);
+    const before = unitTestTimeRequests.length;
+    await testTimeChannels.getByRole('button', { name: '36 ch', exact: true }).click();
+    for (let attempt = 0; attempt < 100 && unitTestTimeRequests.at(-1).searchParams.get('channel_count') !== '36'; attempt += 1) await page.waitForTimeout(50);
+    assert.equal(unitTestTimeRequests.at(-1).searchParams.get('channel_count'), '36');
+    await liveUnitTestTime.getByText('36-channel units only', { exact: false }).waitFor();
+    // Only the panel re-requests; the Units completed and Avg test time tiles keep all sizes.
+    assert.equal(unitTestTimeRequests.length, before + 1);
+    assert.equal(await page.evaluate(() => localStorage.getItem('lwa-unit-test-time-channels')), '36');
+    await testTimeChannels.getByRole('button', { name: 'All', exact: true }).click();
+    for (let attempt = 0; attempt < 100 && unitTestTimeRequests.at(-1).searchParams.has('channel_count'); attempt += 1) await page.waitForTimeout(50);
+    assert.equal(unitTestTimeRequests.at(-1).searchParams.has('channel_count'), false);
+    await liveUnitTestTime.getByText('All front-panel sizes.', { exact: true }).waitFor();
+    check('Time to test one unit narrows to 24, 36 or 48 front-panel channels with its own request, keeps the KPI tiles, and remembers the choice');
+  }
   const unitTestTimeRequestsBeforeRefresh = unitTestTimeRequests.length;
   await liveUnitTestTime.getByRole('button', { name: 'Refresh unit test time' }).click();
   assert.ok(unitTestTimeRequests.length > unitTestTimeRequestsBeforeRefresh);

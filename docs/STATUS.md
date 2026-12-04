@@ -1,3 +1,9 @@
+# Unit test time by front-panel size
+
+Updated December 3, 2026. Frontend only (owner request 2026-12-03). **Time to test one unit** on Overview gains an **All / 24 ch / 36 ch / 48 ch** toggle. A size choice re-requests only this panel with the existing `channel_count` filter, which matches the run's saved front-panel channel count, so extra ports never move a unit to another group. The Units completed and Avg test time tiles keep all sizes. When the page Channels filter is set, the panel follows it and the toggle is replaced by a note. The choice is remembered in this browser. Units with other front-panel counts (the test database also has 8, 18 and 49) appear only under All.
+
+Verification: typecheck, lint, build, `git diff --check` and `npm.cmd run test:browser` (46 checks; new check for the toggle's request, KPI isolation and remembered choice) passed. Live in the pane (Last 30 days, production): All 14 units, 24 ch 1, 36 ch 6, 48 ch 0.
+
 # Last 30 days includes today; custom date range
 
 Updated December 3, 2026. Owner request 2026-12-03. Backend by Codex (brief `brief-periods-include-today-and-custom-range`), frontend by Claude. **Last 30 days** is now today plus the previous 29 Pacific dates, ending at extraction time (partial). **This week** already ran Monday to now and is unchanged. A new **Custom range** period takes `start_date`/`end_date` (Pacific dates, both inclusive, at most 366 dates, not after today). Single-period endpoints accept `period=custom` with the dates and echo `start_date`/`end_date` in their period object (null for fixed periods); channel activity, failure rate and replacement activity add a `custom` entry to `periods` when the dates are sent. The 31-entry daily series and the filter-options window (30 complete dates) are unchanged.

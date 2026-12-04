@@ -34,6 +34,7 @@ import { loadUnitTestTime, summarizeUnitTestTime, UNIT_TEST_TIME_EXCLUDED_KEYS, 
 import { loadRecentFinishedUnits, type RecentFinishedUnitsConnectedResponse } from '../lib/api/recentFinishedUnits';
 import { loadRecentTestedUnits, type RecentTestedUnitsConnectedResponse } from '../lib/api/recentTestedUnits';
 import { filterEchoMatches, NO_FILTERS, type ReportFilters } from '../lib/api/reportFilters';
+import { SegmentedControl } from '../components/SegmentedControl';
 import { loadFilterOptions, type FilterOptionsConnectedResponse } from '../lib/api/filterOptions';
 import { defaultCustomRange, formatCustomPeriod, periodEchoMatches, periodRequestKey, type CustomPeriod, type PeriodRequest } from '../lib/api/period';
 import { CustomRangeInputs } from '../components/CustomRangeInputs';
@@ -75,6 +76,12 @@ type FailureWavelengthsState =
   | { kind: 'connected'; data: FailureWavelengthsConnectedResponse };
 
 const RECENT_VIEW_KEY = 'lwa-recent-units-view';
+// Time to test one unit: narrow to one front-panel size (the run's saved front-panel count; extra ports are not counted).
+const UNIT_TIME_CHANNELS_KEY = 'lwa-unit-test-time-channels';
+type UnitTimeChannels = 'all' | 24 | 36 | 48;
+const UNIT_TIME_CHANNEL_OPTIONS: { value: UnitTimeChannels; label: string }[] = [
+  { value: 'all', label: 'All' }, { value: 24, label: '24 ch' }, { value: 36, label: '36 ch' }, { value: 48, label: '48 ch' },
+];
 
 type RecentFinishedUnitsState =
   | { kind: 'loading' }
@@ -309,6 +316,13 @@ export default function Overview() {
  const [unitTestTime, setUnitTestTime] = useState<UnitTestTimeState>({ kind: 'loading' });
  const [unitTestTimeRefresh, setUnitTestTimeRefresh] = useState(0);
  const [unitTestTimeOutcome, setUnitTestTimeOutcome] = useState<UnitTestTimeOutcomeFilter>('all');
+ const [unitTimeChannels, setUnitTimeChannels] = useState<UnitTimeChannels>(() => {
+   try { const stored = Number(localStorage.getItem(UNIT_TIME_CHANNELS_KEY)); return stored === 24 || stored === 36 || stored === 48 ? stored : 'all'; } catch { return 'all'; }
+ });
+ const changeUnitTimeChannels = (value: UnitTimeChannels) => {
+   setUnitTimeChannels(value);
+   try { localStorage.setItem(UNIT_TIME_CHANNELS_KEY, String(value)); } catch { /* Storage is optional. */ }
+ };
  const [kpiUnitTestTime, setKpiUnitTestTime] = useState<UnitTestTimeState>({ kind: 'loading' });
  const [channelFailures, setChannelFailures] = useState<ChannelFailuresState>({ kind: 'loading' });
  const [failureWavelengths, setFailureWavelengths] = useState<FailureWavelengthsState>({ kind: 'loading' });
@@ -341,6 +355,7 @@ export default function Overview() {
  const [customRange, setCustomRange] = useState<CustomPeriod>(defaultCustomRange);
  const periodRequest = useMemo<PeriodRequest>(() => state.range === 'custom' ? customRange : PERIOD_FOR_RANGE[state.range], [customRange, state.range]);
  const customRequest = state.range === 'custom' ? customRange : null;
+ const unitTimeFilters = useMemo<ReportFilters>(() => filters.channel_count === null && unitTimeChannels !== 'all' ? { ...filters, channel_count: unitTimeChannels } : filters, [filters, unitTimeChannels]);
  const rangePhrase = state.range === 'custom' ? formatCustomPeriod(customRange) : RANGE_PHRASE[state.range];
  useEffect(() => {
    publishPageView('overview', { range: state.range, ...(state.range === 'custom' ? { custom: customRange } : {}), purposes: selectedPurposes, filters });
@@ -381,11 +396,11 @@ export default function Overview() {
  }, [filters, purposeKey, retry, selectedPurposes, periodRequest, unitStatusRefresh]);
  useEffect(() => {
    const controller = new AbortController();
-   loadUnitTestTime(periodRequest, selectedPurposes, controller.signal, filters)
+   loadUnitTestTime(periodRequest, selectedPurposes, controller.signal, unitTimeFilters)
      .then(result => setUnitTestTime(result.data_source === 'test_database' ? { kind: 'connected', data: result } : { kind: 'failed', issue: NOT_CONNECTED }))
      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setUnitTestTime({ kind: 'failed', issue: liveIssueFromError(error) }); });
    return () => controller.abort();
- }, [filters, purposeKey, selectedPurposes, periodRequest, unitTestTimeRefresh, retry]);
+ }, [unitTimeFilters, purposeKey, selectedPurposes, periodRequest, unitTestTimeRefresh, retry]);
  useEffect(() => {
    const controller = new AbortController();
    loadUnitTestTime(periodRequest, selectedPurposes, controller.signal, filters)
@@ -457,7 +472,7 @@ export default function Overview() {
  const liveWavelengthBars = useMemo(() => liveWavelengths ? wavelengthBars(liveWavelengths) : [], [liveWavelengths]);
  const liveUnitTestTime = unitTestTime.kind === 'connected'
    && periodEchoMatches(unitTestTime.data.period, periodRequest)
-   && filterEchoMatches(unitTestTime.data.filters, selectedPurposes, filters)
+   && filterEchoMatches(unitTestTime.data.filters, selectedPurposes, unitTimeFilters)
    ? unitTestTime.data : null;
  const liveKpiUnitTestTime = kpiUnitTestTime.kind === 'connected'
    && periodEchoMatches(kpiUnitTestTime.data.period, periodRequest)
@@ -630,9 +645,15 @@ export default function Overview() {
             </div>
             <button type="button" aria-label="Refresh unit test time" onClick={() => setUnitTestTimeRefresh(value => value + 1)} style={css("align-self:flex-start;min-height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink2);font-size:10.5px;font-weight:600")}>Refresh</button>
           </div>
+          <div style={css("display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px")}>
           <div role="group" aria-label="Unit test time outcome" style={css("display:flex;flex-wrap:wrap;gap:5px")}>
             {([['all', 'All'], ['passed', 'Passed'], ['unrecoverable', 'Unrecoverable']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={unitTestTimeOutcome === value} onClick={() => setUnitTestTimeOutcome(value)} style={css("min-height:30px;padding:0 9px;border-radius:7px;border:1px solid " + (unitTestTimeOutcome === value ? 'color-mix(in srgb,var(--accent) 45%,var(--line))' : 'var(--line)') + ";background:" + (unitTestTimeOutcome === value ? 'color-mix(in srgb,var(--accent) 8%,var(--panel))' : 'var(--panel)') + ";color:var(--ink2);font-size:11.5px;font-weight:600")}>{label}</button>)}
           </div>
+          {filters.channel_count === null
+            ? <SegmentedControl label="Unit test time front-panel channels" options={UNIT_TIME_CHANNEL_OPTIONS} value={unitTimeChannels} onChange={changeUnitTimeChannels} describedBy="unit-time-channels-note" />
+            : <span style={css("font-size:11.5px;color:var(--muted)")}>Following the page Channels filter ({filters.channel_count} ch).</span>}
+          </div>
+          {filters.channel_count === null && <span id="unit-time-channels-note" style={css("font-size:11.5px;color:var(--muted)")}>{unitTimeChannels === 'all' ? 'All front-panel sizes.' : `${unitTimeChannels}-channel units only, by saved front-panel count; extra ports do not change the group.`}</span>}
           <div style={css("display:flex;flex-wrap:wrap;gap:16px;align-items:stretch")}>
             <div style={css("flex:1 1 220px;max-width:320px;display:flex;flex-direction:column;gap:8px")}>
               <div style={css("padding:9px 12px;border-radius:9px;background:var(--panel2);display:flex;justify-content:space-between;align-items:baseline;gap:10px")}><span style={css("font-size:12px;color:var(--muted)")}>Average</span><span style={css("font-size:18px;font-weight:650;font-variant-numeric:tabular-nums")}>{liveUnitTestTimeSummary.meanMs === null ? '—' : formatDuration(liveUnitTestTimeSummary.meanMs / 1000)}</span></div>
