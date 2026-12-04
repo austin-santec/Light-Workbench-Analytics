@@ -1090,7 +1090,7 @@ try {
   await testTimeOutcome.getByRole('button', { name: 'All', exact: true }).click();
   {
     const testTimeChannels = liveUnitTestTime.getByRole('group', { name: 'Unit test time front-panel channels' });
-    assert.deepEqual(await testTimeChannels.getByRole('button').allTextContents(), ['All', '24 ch', '36 ch', '48 ch']);
+    assert.deepEqual(await testTimeChannels.getByRole('button').allTextContents(), ['All', '24 ch', '36 ch', '48 ch', '49 ch']);
     const before = unitTestTimeRequests.length;
     await testTimeChannels.getByRole('button', { name: '36 ch', exact: true }).click();
     for (let attempt = 0; attempt < 100 && unitTestTimeRequests.at(-1).searchParams.get('channel_count') !== '36'; attempt += 1) await page.waitForTimeout(50);
@@ -1103,7 +1103,7 @@ try {
     for (let attempt = 0; attempt < 100 && unitTestTimeRequests.at(-1).searchParams.has('channel_count'); attempt += 1) await page.waitForTimeout(50);
     assert.equal(unitTestTimeRequests.at(-1).searchParams.has('channel_count'), false);
     await liveUnitTestTime.getByText('All front-panel sizes.', { exact: true }).waitFor();
-    check('Time to test one unit narrows to 24, 36 or 48 front-panel channels with its own request, keeps the KPI tiles, and remembers the choice');
+    check('Time to test one unit narrows to 24, 36, 48 or 49 front-panel channels with its own request, keeps the KPI tiles, and remembers the choice');
   }
   const unitTestTimeRequestsBeforeRefresh = unitTestTimeRequests.length;
   await liveUnitTestTime.getByRole('button', { name: 'Refresh unit test time' }).click();

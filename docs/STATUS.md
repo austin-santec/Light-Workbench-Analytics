@@ -1,5 +1,7 @@
 # Unit test time by front-panel size
 
+Update December 4, 2026 (owner request): the toggle adds **49 ch** (All / 24 / 36 / 48 / 49). 8 and 18 channel units still appear only under All. Checked: typecheck, lint, build and `npm.cmd run test:browser` (46) passed; live (Last 30 days, production) 49 ch shows 6 of the 14 units, and the five buttons fit at 375 px.
+
 Updated December 3, 2026. Frontend only (owner request 2026-12-03). **Time to test one unit** on Overview gains an **All / 24 ch / 36 ch / 48 ch** toggle. A size choice re-requests only this panel with the existing `channel_count` filter, which matches the run's saved front-panel channel count, so extra ports never move a unit to another group. The Units completed and Avg test time tiles keep all sizes. When the page Channels filter is set, the panel follows it and the toggle is replaced by a note. The choice is remembered in this browser. Units with other front-panel counts (the test database also has 8, 18 and 49) appear only under All.
 
 Verification: typecheck, lint, build, `git diff --check` and `npm.cmd run test:browser` (46 checks; new check for the toggle's request, KPI isolation and remembered choice) passed. Live in the pane (Last 30 days, production): All 14 units, 24 ch 1, 36 ch 6, 48 ch 0.

@@ -78,9 +78,9 @@ type FailureWavelengthsState =
 const RECENT_VIEW_KEY = 'lwa-recent-units-view';
 // Time to test one unit: narrow to one front-panel size (the run's saved front-panel count; extra ports are not counted).
 const UNIT_TIME_CHANNELS_KEY = 'lwa-unit-test-time-channels';
-type UnitTimeChannels = 'all' | 24 | 36 | 48;
+type UnitTimeChannels = 'all' | 24 | 36 | 48 | 49;
 const UNIT_TIME_CHANNEL_OPTIONS: { value: UnitTimeChannels; label: string }[] = [
-  { value: 'all', label: 'All' }, { value: 24, label: '24 ch' }, { value: 36, label: '36 ch' }, { value: 48, label: '48 ch' },
+  { value: 'all', label: 'All' }, { value: 24, label: '24 ch' }, { value: 36, label: '36 ch' }, { value: 48, label: '48 ch' }, { value: 49, label: '49 ch' },
 ];
 
 type RecentFinishedUnitsState =
@@ -317,7 +317,7 @@ export default function Overview() {
  const [unitTestTimeRefresh, setUnitTestTimeRefresh] = useState(0);
  const [unitTestTimeOutcome, setUnitTestTimeOutcome] = useState<UnitTestTimeOutcomeFilter>('all');
  const [unitTimeChannels, setUnitTimeChannels] = useState<UnitTimeChannels>(() => {
-   try { const stored = Number(localStorage.getItem(UNIT_TIME_CHANNELS_KEY)); return stored === 24 || stored === 36 || stored === 48 ? stored : 'all'; } catch { return 'all'; }
+   try { const stored = Number(localStorage.getItem(UNIT_TIME_CHANNELS_KEY)); return stored === 24 || stored === 36 || stored === 48 || stored === 49 ? stored : 'all'; } catch { return 'all'; }
  });
  const changeUnitTimeChannels = (value: UnitTimeChannels) => {
    setUnitTimeChannels(value);
