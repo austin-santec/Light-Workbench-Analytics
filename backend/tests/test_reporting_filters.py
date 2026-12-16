@@ -211,7 +211,7 @@ def test_filter_echo_always_has_exact_keys():
         {"switch_model": "X" * 31},
         {"wavelength_mode": "XX"},
         {"channel_count": 0},
-        {"channel_count": 201},
+        {"channel_count": 501},
         {"station": 0},
         {"operator": ""},
         {"operator": " "},
@@ -221,6 +221,16 @@ def test_filter_echo_always_has_exact_keys():
 )
 def test_shared_filter_validation_rejections(client, params):
     assert client.get("/api/v1/reporting/unit-status", params=params).status_code == 422
+
+
+@pytest.mark.parametrize("channel_count", [288, 500])
+def test_shared_filter_accepts_front_panel_channel_counts_through_cap(client, channel_count):
+    assert (
+        client.get(
+            "/api/v1/reporting/unit-status", params={"channel_count": channel_count}
+        ).status_code
+        == 200
+    )
 
 
 def test_operator_is_exact_case_sensitive_and_repeated_values_are_rejected(client):

@@ -1,6 +1,6 @@
 import type { Purpose } from '../../types';
 import { RUN_PURPOSES, RunActivityClientError } from './runActivity';
-import { isOperatorName } from './reportFilters';
+import { isOperatorName, MAX_CHANNEL_COUNT } from './reportFilters';
 
 export interface FilterOptionsConnectedResponse {
   data_source: 'test_database';
@@ -48,7 +48,7 @@ function ascending<T extends string | number>(value: unknown, valid: (item: unkn
 
 const isModel = (item: unknown): item is string => typeof item === 'string' && item.length >= 1 && item.length <= 30;
 const isMode = (item: unknown): item is 'SM' | 'MM' => item === 'SM' || item === 'MM';
-const isChannelCount = (item: unknown): item is number => Number.isInteger(item) && (item as number) >= 1 && (item as number) <= 200;
+const isChannelCount = (item: unknown): item is number => Number.isInteger(item) && (item as number) >= 1 && (item as number) <= MAX_CHANNEL_COUNT;
 const isStation = (item: unknown): item is number => Number.isInteger(item) && (item as number) >= 1;
 
 export function isFilterOptionsConnectedResponse(value: unknown): value is FilterOptionsConnectedResponse {

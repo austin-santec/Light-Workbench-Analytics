@@ -1,6 +1,7 @@
 import re
 from datetime import UTC, datetime
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.api import ReportingAccess, get_extracted_at_utc, get_reporting_access
@@ -77,6 +78,13 @@ def test_summary_sorts_omits_nulls_and_accepts_empty():
         incomplete=False,
     )
     assert summarize_filter_options([]) == FilterOptionsMetrics((), (), (), (), (), False, False)
+
+
+def test_summary_accepts_front_panel_channel_counts_through_cap_and_rejects_above_it():
+    result = summarize_filter_options([("channel_count", "500"), ("channel_count", "288")])
+    assert result.channel_counts == (288, 500)
+    with pytest.raises(ReportingError, match="schema_incompatible"):
+        summarize_filter_options([("channel_count", "501")])
 
 
 def test_summary_overflow_sets_incomplete_and_caps_each_list():

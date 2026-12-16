@@ -99,7 +99,7 @@ const filterOptionsFixture = url => ({
   data_source: 'test_database', tls: 'encrypted_unverified', extracted_at_utc: '2026-11-13T20:00:00Z', timezone: 'America/Los_Angeles',
   period: { key: 'last_30_days', start_utc: '2026-10-14T07:00:00Z', end_utc: '2026-11-13T08:00:00Z', partial: false, start_date: null, end_date: null },
   filters: { purpose: url.searchParams.getAll('purpose') },
-  switch_models: ['DEMO-MODEL-A', 'DEMO-MODEL-B'], wavelength_modes: ['MM', 'SM'], channel_counts: [24, 48], stations: [1, 2],
+  switch_models: ['DEMO-MODEL-A', 'DEMO-MODEL-B'], wavelength_modes: ['MM', 'SM'], channel_counts: [24, 48, 288], stations: [1, 2],
   operators: ['DEMO-OPERATOR-A', 'DEMO-OPERATOR-B'], operators_truncated: false,
   incomplete: false,
 });
@@ -1263,7 +1263,12 @@ try {
   assert.deepEqual(await page.getByLabel('Model filter', { exact: true }).locator('option').allTextContents(), ['All models', 'DEMO-MODEL-A', 'DEMO-MODEL-B']);
   const operatorSelect = page.getByLabel('Operator filter', { exact: true });
   assert.deepEqual(await operatorSelect.locator('option').allTextContents(), ['All operators', 'Operator DEMO-OPERATOR-A', 'Operator DEMO-OPERATOR-B']);
-  assert.deepEqual(await page.getByLabel('Channels filter', { exact: true }).locator('option').allTextContents().then(names => names.slice(0, 1)), ['All channels']);
+  assert.deepEqual(await page.getByLabel('Channels filter', { exact: true }).locator('option').allTextContents(), ['All channels', '24 channels', '48 channels', '288 channels']);
+  // Front-panel counts above 200 are valid (cap 500).
+  await page.getByLabel('Channels filter', { exact: true }).selectOption('288');
+  await lastRequestsMatch({ channel_count: '288' }, 'channel_count=288');
+  await page.getByLabel('Channels filter', { exact: true }).selectOption('');
+  await lastRequestsMatch({ channel_count: null }, 'no channel count after reset');
   await operatorSelect.selectOption('DEMO-OPERATOR-B');
   await lastRequestsMatch({ operator: 'DEMO-OPERATOR-B' }, 'operator=DEMO-OPERATOR-B');
   await operatorSelect.selectOption('');
@@ -1532,6 +1537,8 @@ try {
   recommendationUsageMode = 'values';
   await recommendationPanel.getByRole('button', { name: 'Refresh', exact: true }).click();
   await recommendationPanel.getByText('3 60.0%', { exact: true }).waitFor();
+  // The replacement refresh above is not awaited; give its request time to arrive.
+  for (let attempt = 0; attempt < 100 && replacementActivityRequests.length < 3; attempt += 1) await page.waitForTimeout(50);
   assert.ok(replacementActivityRequests.length >= 3);
   check('Replacement activity, recommendation usage, and current unit status cover shared range, connected/null values, notes, and refresh');
   {

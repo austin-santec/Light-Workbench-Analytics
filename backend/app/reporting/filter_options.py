@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from app.reporting.adapter import ReportingError
 from app.reporting.channel_activity import ActivityWindow
-from app.reporting.models import FilterOptionsQuery
+from app.reporting.models import MAX_FRONT_PANEL_CHANNEL_COUNT, FilterOptionsQuery
 from app.schemas import RunPurpose
 
 FILTER_OPTION_CAP = 1000
@@ -131,7 +131,11 @@ def summarize_filter_options(rows: list[tuple]) -> FilterOptionsMetrics:
                 value = int(raw)
             except ValueError:
                 raise ReportingError("schema_incompatible") from None
-            if str(value) != raw or value < 1 or (kind == "channel_count" and value > 200):
+            if (
+                str(value) != raw
+                or value < 1
+                or (kind == "channel_count" and value > MAX_FRONT_PANEL_CHANNEL_COUNT)
+            ):
                 raise ReportingError("schema_incompatible")
         if value in seen[kind]:
             raise ReportingError("schema_incompatible")

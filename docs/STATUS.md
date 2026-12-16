@@ -1,10 +1,15 @@
+# Front-panel channel count cap raised to 500
+
+Updated December 16, 2026. Owner request 2026-12-16. Backend by Codex (brief `brief-channel-count-cap-500`), frontend by Claude. The shared `channel_count` report filter and the filter-options `channel_counts` list accept 1–500 (was 1–200), one named constant on each side; 500 matches the existing 500-item channel map cap. A 288-channel production unit in the test database had made filter-options return `schema_incompatible`, which blanked Overview.
+
+Verification: backend `pytest` (565), `ruff check`, `ruff format --check`, `pip check`; frontend typecheck, lint, build, `git diff --check` and `npm.cmd run test:browser` (47; the synthetic filter options now include 288 and the Channels filter sends `channel_count=288`; one existing replacement-activity request-count assertion now waits instead of racing). Live after restart: filter-options returns 200 with channel counts 18, 24, 36, 49 and 288; `channel_count=288` returns 200 and 501 returns 422; Overview loads, lists **288 channels** and filters to it.
 # Unit lookup: both wavelengths in the channel map; current readings table
 
 Updated December 16, 2026. Frontend only (owner request 2026-12-16). The **Channel map** hover/focus tooltip now lists each wavelength's insertion loss (4 decimals, the worse one marked), then the classification, ports and latest replacement, one item per line. A new full-width **Current readings** panel, after the channel map row, lists the latest attempt for every logical channel in the selected run: port, both wavelengths, worst, classification, attempt count and written time. Mapped channels without a current reading get a muted row. The table scrolls inside a 520 px region with a sticky header. Measurement attempts is unchanged (repeats and non-pass channels only).
 
 Verification: typecheck, lint, build, `git diff --check` and `npm.cmd run test:browser` (47 checks; new synthetic check for the table rows, attempt count, unmeasured channel and both tooltip forms) passed. Live in the pane on a 288-channel unit: 288 map cells and 288 table rows, tooltip shows both wavelengths, light and dark checked.
 
-Found while verifying: the test database now has a 288-channel production unit (part number channel field 288). The backend and frontend cap front-panel channel counts at 200, so **filter-options returns `schema_incompatible`** and Overview shows its failure message. Pending a contract change to raise the cap.
+Found while verifying: the test database now has a 288-channel production unit (part number channel field 288). The backend and frontend cap front-panel channel counts at 200, so **filter-options returns `schema_incompatible`** and Overview shows its failure message. Fixed the same day (next section).
 
 # Unit test time by front-panel size
 

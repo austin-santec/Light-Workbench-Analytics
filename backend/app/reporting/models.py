@@ -7,6 +7,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 from app.schemas import OperatorFilter, RunPurpose
 
 PeriodKey = Literal["today", "yesterday", "this_week", "last_30_days", "custom"]
+MAX_FRONT_PANEL_CHANNEL_COUNT = 500
 
 
 class CustomDateRangeQuery(BaseModel):
@@ -94,7 +95,9 @@ class ReportingFilterQuery(BaseModel):
 
     switch_model: str | None = Field(default=None, min_length=1, max_length=30)
     wavelength_mode: Literal["SM", "MM"] | None = None
-    channel_count: int | None = Field(default=None, ge=1, le=200, strict=True)
+    channel_count: int | None = Field(
+        default=None, ge=1, le=MAX_FRONT_PANEL_CHANNEL_COUNT, strict=True
+    )
     station: int | None = Field(default=None, ge=1, strict=True)
     operator: OperatorFilter | None = None
 
