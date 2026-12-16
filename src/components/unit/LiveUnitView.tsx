@@ -26,6 +26,21 @@ import type { LiveWavelength, Purpose } from '../../types';
 import { SegmentedControl } from '../SegmentedControl';
 import { CustomRangeInputs } from '../CustomRangeInputs';
 import { defaultCustomRange, type CustomPeriod, type PeriodRequest } from '../../lib/api/period';
+import { applyTrialLimits, countCurrent, trialLimitProblem, trialRunLimits, type TrialLimitValues } from '../../lib/trialLimits';
+import { TrialLimits, type LimitMode } from './TrialLimits';
+
+const TRIAL_LIMITS_KEY = 'lwa-unit-trial-limits';
+
+function storedTrialLimits(): TrialLimitValues | null {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(TRIAL_LIMITS_KEY) ?? 'null');
+    if (typeof value !== 'object' || value === null) return null;
+    const { warning_above_db: warning, fail_above_db: fail } = value as Record<string, unknown>;
+    if (typeof fail !== 'number' || !Number.isFinite(fail)) return null;
+    if (warning !== null && (typeof warning !== 'number' || !Number.isFinite(warning))) return null;
+    return { warning_above_db: warning, fail_above_db: fail };
+  } catch { return null; }
+}
 
 type AsyncState<T> =
   | { kind: 'idle' }
@@ -318,7 +333,7 @@ function LossChart({ run, channels }: { run: UnitRun; channels: RunChannelsConne
   const stride = LOSS_LABEL_STRIDES.find(value => value * step >= LOSS_LABEL_GAP) ?? 100;
   const ticks = Array.from({ length: 5 }, (_, index) => minimum + (maximum - minimum) * index / 4);
   const rule = current.find(item => item.classification_rule)?.classification_rule ?? 'Unknown, invalid or missing run limit snapshot';
-  const description = `Insertion loss for ${current.length} current logical channels in run ${run.run_number}. Bars use the API classification. ${limits ? `Reference limits are too good below ${limits.too_good_below_db.toFixed(2)} and fail above ${limits.fail_above_db.toFixed(2)} dB.` : 'The saved limits could not be validated.'}`;
+  const description = `Insertion loss for ${current.length} current logical channels in run ${run.run_number}. Bars are colored by classification. ${limits ? `Reference limits are too good below ${limits.too_good_below_db.toFixed(2)} and fail above ${limits.fail_above_db.toFixed(2)} dB.` : 'The saved limits could not be validated.'}`;
   const hoveredItem = hovered === null ? null : current[hovered] ?? null;
   const readingText = (item: ChannelAttempt) => `Channel ${item.logical_channel} · ${item.wavelength_1_nm} nm ${item.wavelength_1_il_db.toFixed(4)} dB · ${item.wavelength_2_nm} nm ${item.wavelength_2_il_db.toFixed(4)} dB · ${classificationLabels[item.classification ?? 'unknown']} · port p${item.physical_port}`;
   const showLabel = (index: number) => {
@@ -524,6 +539,8 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
   const [detailSnapshot, setDetailSnapshot] = useState<KeyedState<UnitDetailConnectedResponse>>({ key: null, state: { kind: 'idle' } });
   const [channelsSnapshot, setChannelsSnapshot] = useState<KeyedState<RunChannelsConnectedResponse>>({ key: null, state: { kind: 'idle' } });
   const [hardwareSnapshot, setHardwareSnapshot] = useState<KeyedState<AssignmentHardwareConnectedResponse>>({ key: null, state: { kind: 'idle' } });
+  const [limitMode, setLimitMode] = useState<LimitMode>('saved');
+  const [trialValues, setTrialValues] = useState<TrialLimitValues | null>(storedTrialLimits);
   const hardwareCache = useRef(new Map<number, AssignmentHardwareConnectedResponse>());
   const lastAutoOpen = useRef('');
 
@@ -607,6 +624,26 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
     return () => { channelsController.abort(); hardwareController.abort(); };
   }, [selectedRun]);
 
+  // Trial limits: page-only what-if classification. The mode resets to Saved on reload; the values are remembered.
+  const savedLimits = selectedRun?.limits ?? null;
+  const trialProblem = savedLimits && trialValues ? trialLimitProblem({ warning: trialValues.warning_above_db, fail: trialValues.fail_above_db }, savedLimits) : 'unavailable';
+  const trialActive = limitMode === 'custom' && savedLimits !== null && trialValues !== null && trialProblem === null;
+  const effectiveLimits = trialActive && savedLimits && trialValues ? trialRunLimits(savedLimits, trialValues) : savedLimits;
+  const displayChannelsState: AsyncState<RunChannelsConnectedResponse> = channelsState.kind === 'ready' && trialActive && effectiveLimits
+    ? { kind: 'ready', data: applyTrialLimits(channelsState.data, effectiveLimits) }
+    : channelsState;
+  const displayRun = selectedRun && trialActive ? { ...selectedRun, limits: effectiveLimits } : selectedRun;
+  const changeTrialValues = (values: TrialLimitValues) => {
+    setTrialValues(values);
+    try { localStorage.setItem(TRIAL_LIMITS_KEY, JSON.stringify(values)); } catch { /* Storage is optional. */ }
+  };
+  const changeLimitMode = (mode: LimitMode) => {
+    // First use: start from the run's saved warning and a 3.00 dB fail (or the saved fail if it is higher).
+    if (mode === 'custom' && trialValues === null && savedLimits) changeTrialValues({ warning_above_db: savedLimits.warning_enabled ? savedLimits.warning_above_db : null, fail_above_db: Math.max(3, savedLimits.fail_above_db) });
+    setLimitMode(mode);
+  };
+  const classificationSource = trialActive ? 'your custom limits (not saved)' : 'the API classification';
+
   const openUnit = (unitId: number) => { setQuery(''); onNavigate(unitId, null); };
   const selectRun = (runId: number) => { if (route.unitId !== null) onNavigate(route.unitId, runId); };
 
@@ -640,26 +677,30 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
       <RunSelector detail={detail} selectedRun={selectedRun} onSelect={selectRun} />
       <SwitchFirmware detail={detail} />
       <Timeline detail={detail} hardware={hardwareState} />
-      <Panel title="Insertion loss by logical channel" detail="Current attempt per channel, colored by the API classification.">
-        {channelsState.kind === 'ready' && selectedRun ? <LossChart key={selectedRun.run_id} run={selectedRun} channels={channelsState.data} /> : <StateMessage state={channelsState} empty="Select a run to see measurements." />}
+      {selectedRun && <Panel title="Limits" detail="Try other warning and fail limits on this page; nothing is saved.">
+        <TrialLimits mode={limitMode} onModeChange={changeLimitMode} values={trialValues ?? { warning_above_db: null, fail_above_db: 3 }} onValuesChange={changeTrialValues} saved={savedLimits}
+          counts={channelsState.kind === 'ready' && displayChannelsState.kind === 'ready' ? { saved: countCurrent(channelsState.data), trial: countCurrent(displayChannelsState.data) } : null} />
+      </Panel>}
+      <Panel title="Insertion loss by logical channel" detail={`Current attempt per channel, colored by ${classificationSource}.`}>
+        {displayChannelsState.kind === 'ready' && displayRun ? <LossChart key={displayRun.run_id} run={displayRun} channels={displayChannelsState.data} /> : <StateMessage state={channelsState} empty="Select a run to see measurements." />}
       </Panel>
       <div className="live-unit-two-column">
         <Panel title="Channel map" detail="Effective port per logical channel; replaced cells retain initial-port history.">
-          {hardwareState.kind === 'ready' && channelsState.kind === 'ready' ? <ChannelMap hardware={hardwareState.data} channels={channelsState.data} /> : <StateMessage state={hardwareState.kind !== 'ready' ? hardwareState : channelsState} empty="Select a run to see its assignment map." />}
+          {hardwareState.kind === 'ready' && displayChannelsState.kind === 'ready' ? <ChannelMap hardware={hardwareState.data} channels={displayChannelsState.data} /> : <StateMessage state={hardwareState.kind !== 'ready' ? hardwareState : channelsState} empty="Select a run to see its assignment map." />}
         </Panel>
         <Panel title="Extra ports" detail="Current run candidates, confirmed hardware evidence and latest spare designation.">
-          {hardwareState.kind === 'ready' && channelsState.kind === 'ready' && selectedRun ? <ExtraPorts run={selectedRun} channels={channelsState.data} hardware={hardwareState.data} /> : <StateMessage state={hardwareState.kind !== 'ready' ? hardwareState : channelsState} empty="Select a run to see extra ports." />}
+          {hardwareState.kind === 'ready' && displayChannelsState.kind === 'ready' && selectedRun ? <ExtraPorts run={selectedRun} channels={displayChannelsState.data} hardware={hardwareState.data} /> : <StateMessage state={hardwareState.kind !== 'ready' ? hardwareState : channelsState} empty="Select a run to see extra ports." />}
         </Panel>
       </div>
       <Panel title="Current readings" detail="Latest attempt for every logical channel in the selected run, in dB.">
-        {channelsState.kind === 'ready' ? <CurrentReadings channels={channelsState.data} hardware={hardwareState.kind === 'ready' ? hardwareState.data : null} /> : <StateMessage state={channelsState} empty="Select a run to see current readings." />}
+        {displayChannelsState.kind === 'ready' ? <CurrentReadings channels={displayChannelsState.data} hardware={hardwareState.kind === 'ready' ? hardwareState.data : null} /> : <StateMessage state={channelsState} empty="Select a run to see current readings." />}
       </Panel>
       <div className="live-unit-two-column history-columns">
         <Panel title="Replacement history" detail="CHANNEL_REPLACEMENTS, oldest first.">
           {hardwareState.kind === 'ready' ? <ReplacementHistory detail={detail} hardware={hardwareState.data} onSelectRun={selectRun} /> : <StateMessage state={hardwareState} empty="Select a run to see replacement history." />}
         </Panel>
         <Panel title="Measurement attempts" detail="Repeated attempts and current fail, warning or too-good channels.">
-          {channelsState.kind === 'ready' ? <Attempts channels={channelsState.data} /> : <StateMessage state={channelsState} empty="Select a run to see attempts." />}
+          {displayChannelsState.kind === 'ready' ? <Attempts channels={displayChannelsState.data} /> : <StateMessage state={channelsState} empty="Select a run to see attempts." />}
         </Panel>
       </div>
       <Panel title="Saved analyses" detail="Historical recommendations and recorded replacement linkage; not final disposition evidence.">

@@ -190,6 +190,12 @@ button:disabled,select:disabled,input:disabled { cursor:default; }
 .live-limit-legend .warning-line { color:var(--warn-fg); border-top-style:dashed; }
 .live-limit-legend .fail-line { color:var(--bad-fg); }
 .live-unit-panel .segmented-control button { min-height:44px; }
+.trial-limits-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; }
+.trial-limits-inputs { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px 8px; font-size:12.5px; color:var(--muted); }
+.trial-limits-inputs input { width:84px; min-height:40px; padding:0 8px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font:13.5px 'Geist Mono',monospace; }
+.trial-limits-unit { color:var(--muted); }
+.trial-limits-problem { font-size:12px; color:var(--warn-fg); }
+.trial-limits-counts { display:flex; flex-wrap:wrap; gap:4px 18px; margin:6px 0 0; font-size:12.5px; color:var(--ink2); font-variant-numeric:tabular-nums; }
 .live-unit-chart-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .live-loss-readout { min-height:18px; margin:4px 0 0; color:var(--ink2); font:12px 'Geist Mono',monospace; font-variant-numeric:tabular-nums; }
 .live-loss-frame { display:flex; min-width:0; }

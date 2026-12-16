@@ -1941,7 +1941,7 @@ try {
         run_id: 9201, assignment_id: 21, run_number: 1, run_started_at_utc: '2026-11-20T18:00:00Z', run_ended_at_utc: '2026-11-20T18:30:00Z',
         tested_by: 'DEMO-OPERATOR-A', station_number: 1, wavelength_mode: 'SM', operating_band: 'O+C', front_panel_channel_count: 3,
         part_number_snapshot: 'DEMO-PN', application_version: 'DEMO-1', completion_status: 'complete', run_purpose: 'production', analysis_status: 'included',
-        superseded_by_run_id: null, void_info: null, limits: null,
+        superseded_by_run_id: null, void_info: null, limits: { model: 'OSX-150', wavelength_mode: 'SM', too_good_below_db: 0.5, warning_enabled: true, warning_above_db: 2.25, fail_above_db: 2.5 },
         timing: { quality: 'confirmed', active_seconds: 1500, elapsed_seconds: 1800, stopped_seconds: 0, session_count: 1 },
         counts: { logical_channels_measured: 2, failing_channels: 1, warning_channels: 0, extra_candidates_measured: 0 },
       }],
@@ -1976,6 +1976,29 @@ try {
     await lossChart.locator('.live-chart-hit[data-channel="2"]').hover();
     await assertText(page.getByTestId('live-loss-readout'), 'Channel 2 · 1310 nm 1.2000 dB · 1550 nm 2.9876 dB · Fail · port p2');
     assert.equal(await lossChart.locator('.live-chart-channel.is-hovered').textContent(), '2');
+    // Custom limits recolor the page only; the first use starts from the saved warning and a 3.00 dB fail.
+    const limitsGroup = page.getByRole('group', { name: 'Limits', exact: true });
+    assert.deepEqual(await limitsGroup.getByRole('button').allTextContents(), ['Saved', 'Custom']);
+    await limitsGroup.getByRole('button', { name: 'Custom', exact: true }).click();
+    assert.equal(await page.locator('#trial-warning').inputValue(), '2.25');
+    assert.equal(await page.locator('#trial-fail').inputValue(), '3');
+    const readingRow = channel => readings.locator('tbody tr').nth(channel - 1);
+    await assertText(readingRow(2), 'Warning');
+    assert.ok((await cells.nth(1).getAttribute('aria-label')).startsWith('Channel 2 · Warning'));
+    await assertText(page.getByTestId('trial-limits-counts'), 'Saved limits: 1 fail · 0 warning · 0 too good · 1 pass');
+    await assertText(page.getByTestId('trial-limits-counts'), 'Custom limits: 0 fail · 1 warning · 0 too good · 1 pass');
+    await assertText(page.locator('.live-limit-legend'), 'Fail above 3.00 dB');
+    assert.equal(await page.evaluate(() => localStorage.getItem('lwa-unit-trial-limits')), '{"warning_above_db":2.25,"fail_above_db":3}');
+    await page.locator('#trial-fail').fill('2');
+    await assertText(page.getByRole('alert'), 'Warning must be below fail.');
+    await assertText(readingRow(2), 'Warning');
+    await page.locator('#trial-fail').fill('3');
+    await page.locator('#trial-warning').fill('');
+    await assertText(readingRow(2), 'Pass');
+    await limitsGroup.getByRole('button', { name: 'Saved', exact: true }).click();
+    await assertText(readingRow(2), 'Fail');
+    assert.equal(await page.locator('#trial-fail').count(), 0);
+    await page.evaluate(() => localStorage.removeItem('lwa-unit-trial-limits'));
     await page.unroute('**/api/v1/units/9002');
     await page.unroute('**/api/v1/runs/9201/channels');
     await page.route('**/api/v1/units/9003', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
@@ -2021,7 +2044,7 @@ try {
     await page.unroute('**/api/v1/assignments/21/hardware');
     unitSearchMode = 'not_connected';
     runActivityMode = previousRunActivityMode;
-    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, and the loss chart hover readout and zoom keep channels readable');
+    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, the loss chart hover readout and zoom keep channels readable, and custom limits recolor the page without saving');
   }
 
   await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Failures & replacements' }).click();
