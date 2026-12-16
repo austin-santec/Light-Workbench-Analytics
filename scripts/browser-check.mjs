@@ -1913,6 +1913,65 @@ try {
     check('Live unit detail shows each switch CLI firmware (available, not recorded, unreadable), the raw fw text on demand, and rejects a status/value mismatch');
   }
 
+  {
+    // Synthetic unit with one run: channel 1 measured twice, channel 2 failing, channel 3 mapped but not measured.
+    const previousRunActivityMode = runActivityMode;
+    runActivityMode = 'connected';
+    unitSearchMode = 'connected';
+    const envelope = { data_source: 'test_database', tls: 'verified' };
+    const attempt = (id, channel, port, number, il1, il2, current, classification) => ({
+      measurement_id: id, logical_channel: channel, physical_port: port, attempt_number: number,
+      wavelength_1_nm: 1310, wavelength_1_il_db: il1, wavelength_2_nm: 1550, wavelength_2_il_db: il2,
+      written_at_utc: `2026-11-20T18:0${id}:00Z`, written_by: 'DEMO-OPERATOR-A', is_current: current,
+      classification: current ? classification : null, classification_rule: current ? 'DEMO rule' : null,
+    });
+    await page.route('**/api/v1/units/9002', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      ...envelope,
+      unit: { unit_id: 9002, main_board_serial: 'DEMO-LIVE-002', part_number: 'DEMO-PN', unit_model: 'DEMO-MODEL-A', front_panel_channel_count: 3, created_at_utc: '2026-10-01T15:00:00Z', updated_at_utc: '2026-11-20T18:00:00Z' },
+      assignments: [{ assignment_id: 21, switch_serial: 'DEMO-SW-021', switch_model: 'OSX-150', firmware_version: null, cli_firmware_status: 'not_recorded', cli_firmware: null, installed_at_utc: '2026-10-01T16:00:00Z', installed_by: 'DEMO-OPERATOR-A', removed_at_utc: null, removed_by: null, removal_reason: null }],
+      assignments_incomplete: false, has_more: false,
+      runs: [{
+        run_id: 9201, assignment_id: 21, run_number: 1, run_started_at_utc: '2026-11-20T18:00:00Z', run_ended_at_utc: '2026-11-20T18:30:00Z',
+        tested_by: 'DEMO-OPERATOR-A', station_number: 1, wavelength_mode: 'SM', operating_band: 'O+C', front_panel_channel_count: 3,
+        part_number_snapshot: 'DEMO-PN', application_version: 'DEMO-1', completion_status: 'complete', run_purpose: 'production', analysis_status: 'included',
+        superseded_by_run_id: null, void_info: null, limits: null,
+        timing: { quality: 'confirmed', active_seconds: 1500, elapsed_seconds: 1800, stopped_seconds: 0, session_count: 1 },
+        counts: { logical_channels_measured: 2, failing_channels: 1, warning_channels: 0, extra_candidates_measured: 0 },
+      }],
+    }) }));
+    await page.route('**/api/v1/runs/9201/channels', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      ...envelope, run_id: 9201, extra_candidates: [], incomplete: false,
+      logical_channels: [
+        attempt(1, 1, 1, 1, 0.9, 3.1, false, null),
+        attempt(2, 1, 1, 2, 0.8123, 0.6456, true, 'pass'),
+        attempt(3, 2, 2, 1, 1.2, 2.9876, true, 'fail'),
+      ],
+    }) }));
+    await page.route('**/api/v1/assignments/21/hardware', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      ...envelope, assignment_id: 21, replacements: [], extra_ports: [], spares: [], analyses: [], incomplete: false,
+      channel_map: [1, 2, 3].map(channel => ({ logical_channel: channel, initial_physical_port: channel, effective_physical_port: channel, is_replaced: false, latest_replaced_at_utc: null })),
+    }) }));
+    await visit('/unit?unit=9002');
+    const readings = page.getByRole('region', { name: 'Current readings, scroll to see every channel' });
+    await readings.waitFor();
+    const rows = readings.locator('tbody tr');
+    assert.equal(await rows.count(), 3);
+    assert.deepEqual(await readings.locator('thead th').allTextContents(), ['Channel', 'Port', '1310 nm', '1550 nm', 'Worst', 'State', 'Attempts', 'Written']);
+    assert.deepEqual((await rows.nth(0).locator('th,td').allTextContents()).slice(0, 7), ['1', 'p1', '0.81', '0.65', '0.81', 'Pass', '2']);
+    assert.deepEqual((await rows.nth(1).locator('th,td').allTextContents()).slice(0, 7), ['2', 'p2', '1.20', '2.99', '2.99', 'Fail', '1']);
+    await assertText(rows.nth(2), 'No current measurement in this run');
+    const cells = page.getByRole('list', { name: 'Live logical channel map' }).getByRole('listitem');
+    assert.equal(await cells.nth(0).getAttribute('data-detail'), 'Channel 1 · Pass\n1310 nm: 0.8123 dB (worst)\n1550 nm: 0.6456 dB\nEffective port p1; initial port p1');
+    assert.equal(await cells.nth(1).getAttribute('aria-label'), 'Channel 2 · Fail; 1310 nm: 1.2000 dB; 1550 nm: 2.9876 dB (worst); Effective port p2; initial port p2');
+    assert.ok((await cells.nth(2).getAttribute('data-detail')).includes('No current measurement in this run'));
+    await page.unroute('**/api/v1/units/9002');
+    await page.unroute('**/api/v1/runs/9201/channels');
+    await page.unroute('**/api/v1/assignments/21/hardware');
+    unitSearchMode = 'not_connected';
+    runActivityMode = previousRunActivityMode;
+    check('Live unit detail lists the current reading for every mapped channel and the channel map tooltip shows both wavelengths');
+  }
+
   await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Failures & replacements' }).click();
   const restoredLiveHistogram = failureHistogramPanel();
   await restoredLiveHistogram.getByRole('group', { name: 'Channel count' }).getByRole('button', { name: '36', exact: true }).click();

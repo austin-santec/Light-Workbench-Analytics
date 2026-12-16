@@ -203,7 +203,7 @@ button:disabled,select:disabled,input:disabled { cursor:default; }
 .live-unit-two-column.history-columns { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .live-channel-map { display:grid; grid-template-columns:repeat(auto-fill,minmax(54px,1fr)); gap:5px; }
 .live-channel-cell { position:relative; min-height:58px; display:flex; flex-direction:column; justify-content:space-between; padding:5px 6px; border:1px solid var(--line2); border-radius:7px; background:var(--panel2); color:var(--ink2); }
-.live-channel-cell::after { content:attr(data-detail); position:absolute; left:50%; bottom:calc(100% + 6px); z-index:3; display:none; width:max-content; max-width:240px; padding:7px 8px; border:1px solid var(--line); border-radius:7px; background:var(--panel); color:var(--ink); box-shadow:0 4px 14px rgba(0,0,0,.18); font:11px/1.35 'Geist',sans-serif; transform:translateX(-50%); }
+.live-channel-cell::after { content:attr(data-detail); position:absolute; left:50%; bottom:calc(100% + 6px); z-index:3; display:none; width:max-content; max-width:240px; padding:7px 8px; border:1px solid var(--line); border-radius:7px; background:var(--panel); color:var(--ink); box-shadow:0 4px 14px rgba(0,0,0,.18); font:11px/1.35 'Geist',sans-serif; white-space:pre-line; transform:translateX(-50%); }
 .live-channel-cell:is(:hover,:focus-visible)::after { display:block; }
 .live-channel-cell > span { display:flex; justify-content:space-between; gap:3px; font-size:10.5px; line-height:1; }
 .live-channel-cell b { font-family:'Geist Mono',monospace; font-size:12.5px; text-align:right; }
@@ -223,6 +223,13 @@ button:disabled,select:disabled,input:disabled { cursor:default; }
 .replacement-table { min-width:850px; }
 .attempts-table { min-width:980px; }
 .superseded-row { opacity:.62; }
+.current-readings-scroll { max-height:520px; overflow-y:auto; }
+.current-readings-table thead th { position:sticky; top:0; z-index:1; background:var(--panel); }
+.reading-state { display:inline-block; padding:1px 6px; border-radius:5px; }
+.reading-state.classification-fail { background:var(--bad-fg); color:var(--panel); }
+.reading-state.classification-warning { background:var(--warn-bg); color:var(--warn-fg); }
+.reading-state.classification-too_good { background:var(--info-bg); color:var(--info-fg); }
+.reading-state.classification-unknown { color:var(--muted); }
 .saved-analysis-list { display:flex; flex-direction:column; gap:10px; }
 .saved-analysis-list article { padding:12px; border:1px solid var(--line2); border-radius:10px; background:var(--panel2); }
 .saved-analysis-list header > div { display:flex; flex-direction:column; gap:2px; }

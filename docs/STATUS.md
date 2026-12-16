@@ -1,3 +1,11 @@
+# Unit lookup: both wavelengths in the channel map; current readings table
+
+Updated December 16, 2026. Frontend only (owner request 2026-12-16). The **Channel map** hover/focus tooltip now lists each wavelength's insertion loss (4 decimals, the worse one marked), then the classification, ports and latest replacement, one item per line. A new full-width **Current readings** panel, after the channel map row, lists the latest attempt for every logical channel in the selected run: port, both wavelengths, worst, classification, attempt count and written time. Mapped channels without a current reading get a muted row. The table scrolls inside a 520 px region with a sticky header. Measurement attempts is unchanged (repeats and non-pass channels only).
+
+Verification: typecheck, lint, build, `git diff --check` and `npm.cmd run test:browser` (47 checks; new synthetic check for the table rows, attempt count, unmeasured channel and both tooltip forms) passed. Live in the pane on a 288-channel unit: 288 map cells and 288 table rows, tooltip shows both wavelengths, light and dark checked.
+
+Found while verifying: the test database now has a 288-channel production unit (part number channel field 288). The backend and frontend cap front-panel channel counts at 200, so **filter-options returns `schema_incompatible`** and Overview shows its failure message. Pending a contract change to raise the cap.
+
 # Unit test time by front-panel size
 
 Update December 4, 2026 (owner request): the toggle adds **49 ch** (All / 24 / 36 / 48 / 49). 8 and 18 channel units still appear only under All. Checked: typecheck, lint, build and `npm.cmd run test:browser` (46) passed; live (Last 30 days, production) 49 ch shows 6 of the 14 units, and the five buttons fit at 375 px.

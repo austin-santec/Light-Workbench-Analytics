@@ -340,8 +340,17 @@ function ChannelMap({ hardware, channels }: { hardware: AssignmentHardwareConnec
       const measurement = currentByChannel.get(item.logical_channel);
       const classification = measurement?.classification ?? 'unknown';
       const worst = measurement ? Math.max(measurement.wavelength_1_il_db, measurement.wavelength_2_il_db) : null;
-      const title = `Channel ${item.logical_channel}: effective port ${item.effective_physical_port}; initial port ${item.initial_physical_port}${item.latest_replaced_at_utc ? `; latest replacement ${item.latest_replaced_at_utc} UTC` : ''}${measurement ? `; worst insertion loss ${worst?.toFixed(4)} dB; ${classificationLabels[classification]}` : '; no current measurement in this run'}`;
-      return <div role="listitem" tabIndex={0} key={item.logical_channel} title={title} aria-label={title} data-detail={title} className={`live-channel-cell classification-${classification}${item.is_replaced ? ' is-replaced' : ''}`}>
+      const lines = [
+        `Channel ${item.logical_channel}${measurement ? ` · ${classificationLabels[classification]}` : ''}`,
+        ...(measurement ? [
+          `${measurement.wavelength_1_nm} nm: ${measurement.wavelength_1_il_db.toFixed(4)} dB${measurement.wavelength_1_il_db >= measurement.wavelength_2_il_db ? ' (worst)' : ''}`,
+          `${measurement.wavelength_2_nm} nm: ${measurement.wavelength_2_il_db.toFixed(4)} dB${measurement.wavelength_2_il_db > measurement.wavelength_1_il_db ? ' (worst)' : ''}`,
+        ] : ['No current measurement in this run']),
+        `Effective port p${item.effective_physical_port}; initial port p${item.initial_physical_port}`,
+        ...(item.latest_replaced_at_utc ? [`Latest replacement ${item.latest_replaced_at_utc} UTC`] : []),
+      ];
+      const title = lines.join('\n');
+      return <div role="listitem" tabIndex={0} key={item.logical_channel} title={title} aria-label={lines.join('; ')} data-detail={title} className={`live-channel-cell classification-${classification}${item.is_replaced ? ' is-replaced' : ''}`}>
         <span><small>{item.logical_channel}</small><strong>p{item.effective_physical_port}</strong></span>
         <b>{worst === null ? '—' : worst.toFixed(2)}</b>
       </div>;
@@ -365,6 +374,38 @@ function ReplacementHistory({ detail, hardware, onSelectRun }: { detail: UnitDet
   const runIds = new Set(detail.runs.map(run => run.run_id));
   if (hardware.replacements.length === 0) return <div className="live-unit-state">No replacement events were recorded for this assignment.</div>;
   return <div className="table-scroll" tabIndex={0} role="region" aria-label="Replacement history, scroll horizontally on narrow screens"><table className="live-unit-table replacement-table"><thead><tr><th>At</th><th>Channel</th><th>Port move</th><th>Reason / by</th><th>Related run</th><th>Recommendation</th></tr></thead><tbody>{[...hardware.replacements].sort((a, b) => Date.parse(a.replaced_at_utc) - Date.parse(b.replaced_at_utc)).map(item => <tr key={item.replacement_id}><td><Time value={item.replaced_at_utc} /></td><th>{item.logical_channel}</th><td>p{item.previous_physical_port} → p{item.replacement_physical_port}</td><td>{item.reason}<small>{item.replaced_by}{item.notes ? ` · ${item.notes}` : ''}</small></td><td>{item.related_run_id && runIds.has(item.related_run_id) ? <button type="button" className="lnk table-link" onClick={() => onSelectRun(item.related_run_id as number)}>Run ID {item.related_run_id}</button> : item.related_run_id ?? '—'}</td><td>{item.source_recommendation_id ? `Recommendation ID ${item.source_recommendation_id}` : 'Not from a recommendation'}</td></tr>)}</tbody></table></div>;
+}
+
+function CurrentReadings({ channels, hardware }: { channels: RunChannelsConnectedResponse; hardware: AssignmentHardwareConnectedResponse | null }) {
+  const attemptCounts = new Map<number, number>();
+  for (const attempt of channels.logical_channels) {
+    if (attempt.logical_channel !== null) attemptCounts.set(attempt.logical_channel, (attemptCounts.get(attempt.logical_channel) ?? 0) + 1);
+  }
+  const current = new Map(channels.logical_channels.filter(item => item.is_current && item.logical_channel !== null).map(item => [item.logical_channel as number, item]));
+  // Every mapped channel gets a row, even without a current reading in this run.
+  const channelNumbers = [...new Set([...current.keys(), ...(hardware?.channel_map.map(item => item.logical_channel) ?? [])])].sort((a, b) => a - b);
+  if (channelNumbers.length === 0) return <div className="live-unit-state">No logical-channel readings in this run.</div>;
+  const first = [...current.values()][0];
+  return <div className="table-scroll current-readings-scroll" tabIndex={0} role="region" aria-label="Current readings, scroll to see every channel">
+    <table className="live-unit-table current-readings-table">
+      <thead><tr><th>Channel</th><th>Port</th><th>{first ? `${first.wavelength_1_nm} nm` : 'Wavelength 1'}</th><th>{first ? `${first.wavelength_2_nm} nm` : 'Wavelength 2'}</th><th>Worst</th><th>State</th><th>Attempts</th><th>Written</th></tr></thead>
+      <tbody>{channelNumbers.map(channel => {
+        const item = current.get(channel);
+        if (!item) return <tr key={channel} className="superseded-row"><th>{channel}</th><td colSpan={7}>No current measurement in this run</td></tr>;
+        const classification = item.classification ?? 'unknown';
+        return <tr key={channel}>
+          <th>{channel}</th>
+          <td>p{item.physical_port}</td>
+          <td title={`${item.wavelength_1_il_db.toFixed(4)} dB`}>{item.wavelength_1_il_db.toFixed(2)}</td>
+          <td title={`${item.wavelength_2_il_db.toFixed(4)} dB`}>{item.wavelength_2_il_db.toFixed(2)}</td>
+          <td>{Math.max(item.wavelength_1_il_db, item.wavelength_2_il_db).toFixed(2)}</td>
+          <td><span className={`reading-state classification-${classification}`}>{classificationLabels[classification]}</span></td>
+          <td>{attemptCounts.get(channel) ?? 1}</td>
+          <td><Time value={item.written_at_utc} /></td>
+        </tr>;
+      })}</tbody>
+    </table>
+  </div>;
 }
 
 function Attempts({ channels }: { channels: RunChannelsConnectedResponse }) {
@@ -555,6 +596,9 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
           {hardwareState.kind === 'ready' && channelsState.kind === 'ready' && selectedRun ? <ExtraPorts run={selectedRun} channels={channelsState.data} hardware={hardwareState.data} /> : <StateMessage state={hardwareState.kind !== 'ready' ? hardwareState : channelsState} empty="Select a run to see extra ports." />}
         </Panel>
       </div>
+      <Panel title="Current readings" detail="Latest attempt for every logical channel in the selected run, in dB.">
+        {channelsState.kind === 'ready' ? <CurrentReadings channels={channelsState.data} hardware={hardwareState.kind === 'ready' ? hardwareState.data : null} /> : <StateMessage state={channelsState} empty="Select a run to see current readings." />}
+      </Panel>
       <div className="live-unit-two-column history-columns">
         <Panel title="Replacement history" detail="CHANNEL_REPLACEMENTS, oldest first.">
           {hardwareState.kind === 'ready' ? <ReplacementHistory detail={detail} hardware={hardwareState.data} onSelectRun={selectRun} /> : <StateMessage state={hardwareState} empty="Select a run to see replacement history." />}
