@@ -46,6 +46,24 @@ export function applyTrialLimits(channels: RunChannelsConnectedResponse, limits:
   return { ...channels, logical_channels: channels.logical_channels.map(item => reclassify(item, limits)), extra_candidates: channels.extra_candidates.map(item => reclassify(item, limits)) };
 }
 
+/** Channel numbers as ascending ranges, e.g. [3, 5, 7, 8, 9, 10, 19] -> "3, 5, 7-10, 19". */
+export function formatChannelRanges(channels: readonly number[]): string {
+  const sorted = [...new Set(channels)].sort((a, b) => a - b);
+  const parts: string[] = [];
+  for (let start = 0; start < sorted.length;) {
+    let end = start;
+    while (end + 1 < sorted.length && sorted[end + 1] === sorted[end] + 1) end += 1;
+    parts.push(end === start ? String(sorted[start]) : `${sorted[start]}-${sorted[end]}`);
+    start = end + 1;
+  }
+  return parts.join(', ');
+}
+
+/** Logical channels whose current attempt is classified fail. */
+export function failingChannels(channels: RunChannelsConnectedResponse): number[] {
+  return channels.logical_channels.filter(item => item.is_current && item.classification === 'fail' && item.logical_channel !== null).map(item => item.logical_channel as number);
+}
+
 export type ClassificationCounts = Record<Classification, number>;
 
 export function countCurrent(channels: RunChannelsConnectedResponse): ClassificationCounts {

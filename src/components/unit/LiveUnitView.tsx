@@ -26,7 +26,7 @@ import type { LiveWavelength, Purpose } from '../../types';
 import { SegmentedControl } from '../SegmentedControl';
 import { CustomRangeInputs } from '../CustomRangeInputs';
 import { defaultCustomRange, type CustomPeriod, type PeriodRequest } from '../../lib/api/period';
-import { applyTrialLimits, countCurrent, trialLimitProblem, trialRunLimits, type TrialLimitValues } from '../../lib/trialLimits';
+import { applyTrialLimits, countCurrent, failingChannels, trialLimitProblem, trialRunLimits, type TrialLimitValues } from '../../lib/trialLimits';
 import { TrialLimits, type LimitMode } from './TrialLimits';
 
 const TRIAL_LIMITS_KEY = 'lwa-unit-trial-limits';
@@ -679,7 +679,8 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
       <Timeline detail={detail} hardware={hardwareState} />
       {selectedRun && <Panel title="Limits" detail="Try other warning and fail limits on this page; nothing is saved.">
         <TrialLimits mode={limitMode} onModeChange={changeLimitMode} values={trialValues ?? { warning_above_db: null, fail_above_db: 3 }} onValuesChange={changeTrialValues} saved={savedLimits}
-          counts={channelsState.kind === 'ready' && displayChannelsState.kind === 'ready' ? { saved: countCurrent(channelsState.data), trial: countCurrent(displayChannelsState.data) } : null} />
+          counts={channelsState.kind === 'ready' && displayChannelsState.kind === 'ready' ? { saved: countCurrent(channelsState.data), trial: countCurrent(displayChannelsState.data) } : null}
+          failing={displayChannelsState.kind === 'ready' ? failingChannels(displayChannelsState.data) : null} activeLimitsLabel={trialActive ? 'custom limits' : 'saved limits'} />
       </Panel>}
       <Panel title="Insertion loss by logical channel" detail={`Current attempt per channel, colored by ${classificationSource}.`}>
         {displayChannelsState.kind === 'ready' && displayRun ? <LossChart key={displayRun.run_id} run={displayRun} channels={displayChannelsState.data} /> : <StateMessage state={channelsState} empty="Select a run to see measurements." />}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { RunLimits } from '../../lib/api/unitLookup';
-import { TRIAL_LIMIT_MAX_DB, trialLimitProblem, type ClassificationCounts, type TrialLimitValues } from '../../lib/trialLimits';
+import { formatChannelRanges, TRIAL_LIMIT_MAX_DB, trialLimitProblem, type ClassificationCounts, type TrialLimitValues } from '../../lib/trialLimits';
 import { SegmentedControl } from '../SegmentedControl';
 
 export type LimitMode = 'saved' | 'custom';
@@ -13,19 +13,51 @@ function parse(text: string): number | null {
   return Number.isFinite(value) ? value : Number.NaN;
 }
 
+/** Clipboard API where allowed; the plain-http LAN share is not a secure context, so fall back to a hidden selection copy. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (window.isSecureContext && navigator.clipboard) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* Fall back below. */ }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  let copied = false;
+  try { copied = document.execCommand('copy'); } catch { copied = false; }
+  area.remove();
+  return copied;
+}
+
 function countLine(counts: ClassificationCounts) {
   return `${counts.fail} fail · ${counts.warning} warning · ${counts.too_good} too good · ${counts.pass} pass`;
 }
 
 /** Saved/Custom warning and fail limits for this page. Applies only a valid pair; an invalid draft shows why and keeps the last applied pair. */
-export function TrialLimits({ mode, onModeChange, values, onValuesChange, saved, counts }: {
+export function TrialLimits({ mode, onModeChange, values, onValuesChange, saved, counts, failing, activeLimitsLabel }: {
   mode: LimitMode;
   onModeChange: (mode: LimitMode) => void;
   values: TrialLimitValues;
   onValuesChange: (values: TrialLimitValues) => void;
   saved: RunLimits | null;
   counts: { saved: ClassificationCounts; trial: ClassificationCounts } | null;
+  /** Failing logical channels under the active limits; null until the run's channels load. */
+  failing: number[] | null;
+  activeLimitsLabel: string;
 }) {
+  const range = failing ? formatChannelRanges(failing) : '';
+  const [copyStatus, setCopyStatus] = useState<{ range: string; copied: boolean } | null>(null);
+  const copy = async () => {
+    const copied = await copyText(range);
+    setCopyStatus({ range, copied });
+  };
+  // A status only describes the range it copied.
+  const status = copyStatus && copyStatus.range === range ? copyStatus : null;
   const [draft, setDraft] = useState({ warning: values.warning_above_db === null ? '' : String(values.warning_above_db), fail: String(values.fail_above_db) });
   const [applied, setApplied] = useState(values);
   // Values can change from outside (first switch to Custom seeds them from the run); follow them.
@@ -62,6 +94,13 @@ export function TrialLimits({ mode, onModeChange, values, onValuesChange, saved,
       {saved ? savedLine : "This run's saved limits could not be validated, so custom limits are unavailable."}
       {mode === 'custom' && saved && ' Custom limits recolor the chart, channel map and tables on this page only. Too good stays from the run. Nothing is saved to the database; leave Warning blank to turn it off.'}
     </p>
+    {failing !== null && <div className="trial-limits-copy">
+      <button type="button" className="trial-copy-button" onClick={() => { void copy(); }} disabled={failing.length === 0}>Copy failing channel range</button>
+      {failing.length === 0
+        ? <span className="preview-note">No failing channels with {activeLimitsLabel}.</span>
+        : <span>{failing.length} failing with {activeLimitsLabel}: <code data-testid="failing-channel-range">{range}</code></span>}
+      <span role="status" className="trial-copy-status">{status ? (status.copied ? 'Copied to clipboard.' : 'Could not copy; select the range and copy it.') : ''}</span>
+    </div>}
     {mode === 'custom' && counts && <p className="trial-limits-counts" data-testid="trial-limits-counts">
       <span><strong>Saved limits:</strong> {countLine(counts.saved)}</span>
       <span><strong>Custom limits:</strong> {countLine(counts.trial)}</span>

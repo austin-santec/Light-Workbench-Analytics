@@ -1995,7 +1995,10 @@ try {
     await page.locator('#trial-fail').fill('3');
     await page.locator('#trial-warning').fill('');
     await assertText(readingRow(2), 'Pass');
+    await assertText(page.locator('.trial-limits-copy'), 'No failing channels with custom limits.');
+    assert.equal(await page.getByRole('button', { name: 'Copy failing channel range', exact: true }).isDisabled(), true);
     await limitsGroup.getByRole('button', { name: 'Saved', exact: true }).click();
+    await assertText(page.getByTestId('failing-channel-range'), '2');
     await assertText(readingRow(2), 'Fail');
     assert.equal(await page.locator('#trial-fail').count(), 0);
     await page.evaluate(() => localStorage.removeItem('lwa-unit-trial-limits'));
@@ -2017,7 +2020,7 @@ try {
     }) }));
     await page.route('**/api/v1/runs/9202/channels', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
       ...envelope, run_id: 9202, extra_candidates: [], incomplete: false,
-      logical_channels: Array.from({ length: 60 }, (_, index) => ({ ...attempt(1, index + 1, index + 1, 1, 0.5 + index / 100, 0.6, true, 'pass'), measurement_id: 100 + index })),
+      logical_channels: Array.from({ length: 60 }, (_, index) => ({ ...attempt(1, index + 1, index + 1, 1, 0.5 + index / 100, 0.6, true, [3, 5, 7, 8, 9, 10, 19].includes(index + 1) ? 'fail' : 'pass'), measurement_id: 100 + index })),
     }) }));
     await visit('/unit?unit=9003');
     const wideChart = page.getByRole('region', { name: 'Insertion loss chart, zoom and scroll horizontally to read each channel' });
@@ -2039,12 +2042,21 @@ try {
     assert.equal(await plot.locator('.live-chart-hit').count(), 60);
     const axisLabels = await page.locator('.live-loss-axis text').allTextContents();
     assert.equal(axisLabels[0], '0.00');
+    // Copy failing channel range: ascending ranges of the failing channels under the active limits.
+    await assertText(page.getByTestId('failing-channel-range'), '3, 5, 7-10, 19');
+    await page.evaluate(() => {
+      window.__lwaCopied = null;
+      Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async text => { window.__lwaCopied = text; } });
+    });
+    await page.getByRole('button', { name: 'Copy failing channel range', exact: true }).click();
+    await assertText(page.locator('.trial-copy-status'), 'Copied to clipboard.');
+    assert.equal(await page.evaluate(() => window.__lwaCopied), '3, 5, 7-10, 19');
     await page.unroute('**/api/v1/units/9003');
     await page.unroute('**/api/v1/runs/9202/channels');
     await page.unroute('**/api/v1/assignments/21/hardware');
     unitSearchMode = 'not_connected';
     runActivityMode = previousRunActivityMode;
-    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, the loss chart hover readout and zoom keep channels readable, and custom limits recolor the page without saving');
+    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, the loss chart hover readout and zoom keep channels readable, custom limits recolor the page without saving, and the failing channel range copies as ranges');
   }
 
   await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Failures & replacements' }).click();

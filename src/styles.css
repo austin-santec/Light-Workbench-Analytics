@@ -195,6 +195,11 @@ button:disabled,select:disabled,input:disabled { cursor:default; }
 .trial-limits-inputs input { width:84px; min-height:40px; padding:0 8px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font:13.5px 'Geist Mono',monospace; }
 .trial-limits-unit { color:var(--muted); }
 .trial-limits-problem { font-size:12px; color:var(--warn-fg); }
+.trial-limits-copy { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-top:8px; font-size:12.5px; color:var(--ink2); }
+.trial-limits-copy code { font:12.5px 'Geist Mono',monospace; color:var(--ink); user-select:all; word-break:break-word; }
+.trial-copy-button { min-height:40px; padding:0 12px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:13px; font-weight:500; cursor:pointer; }
+.trial-copy-button:disabled { color:var(--muted); cursor:default; }
+.trial-copy-status { color:var(--muted); }
 .trial-limits-counts { display:flex; flex-wrap:wrap; gap:4px 18px; margin:6px 0 0; font-size:12.5px; color:var(--ink2); font-variant-numeric:tabular-nums; }
 .live-unit-chart-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .live-loss-readout { min-height:18px; margin:4px 0 0; color:var(--ink2); font:12px 'Geist Mono',monospace; font-variant-numeric:tabular-nums; }
