@@ -261,9 +261,38 @@ function classificationColor(classification: Classification): string {
   return 'var(--muted)';
 }
 
+// Insertion loss chart geometry, in CSS pixels (no scaling, so text stays crisp when zoomed).
+const LOSS_AXIS_WIDTH = 50;
+const LOSS_MIN_FIT_WIDTH = 670;
+const LOSS_LABEL_GAP = 24;
+const LOSS_LABEL_STRIDES = [1, 2, 5, 10, 20, 50, 100];
+type LossZoom = 1 | 2 | 4 | 8;
+const LOSS_ZOOMS: { value: LossZoom; label: string }[] = [{ value: 1, label: 'Fit' }, { value: 2, label: '2×' }, { value: 4, label: '4×' }, { value: 8, label: '8×' }];
+// Above this many channels the chart offers zoom.
+const LOSS_ZOOM_FROM = 48;
+
+function useElementWidth<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const update = () => setWidth(node.clientWidth);
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
 function LossChart({ run, channels }: { run: UnitRun; channels: RunChannelsConnectedResponse }) {
   const current = channels.logical_channels.filter(item => item.is_current).sort((a, b) => (a.logical_channel ?? 0) - (b.logical_channel ?? 0));
   const [wavelength, setWavelength] = useState<LiveWavelength>('both');
+  const [zoom, setZoom] = useState<LossZoom>(1);
+  const [hovered, setHovered] = useState<number | null>(null);
+  const [frameRef, frameWidth] = useElementWidth<HTMLDivElement>();
   if (current.length === 0) return <div className="live-unit-state">This run has no current logical-channel measurements.</div>;
   const firstNm = current[0].wavelength_1_nm;
   const secondNm = current[0].wavelength_2_nm;
@@ -273,22 +302,45 @@ function LossChart({ run, channels }: { run: UnitRun; channels: RunChannelsConne
   let minimum = Math.min(...values);
   let maximum = Math.max(...values);
   const padding = Math.max((maximum - minimum) * .15, .2);
+  // Losses are nonnegative, so padding never pushes the axis below 0 when no value is negative.
   minimum = Math.floor((minimum - padding) * 2) / 2;
+  if (values.every(value => value >= 0)) minimum = Math.max(0, minimum);
   maximum = Math.ceil((maximum + padding) * 2) / 2;
   if (maximum <= minimum) maximum = minimum + 1;
   const y = (value: number) => 214 - (value - minimum) / (maximum - minimum) * 196;
-  const step = 930 / current.length;
+  const zoomable = current.length > LOSS_ZOOM_FROM;
+  const effectiveZoom = zoomable ? zoom : 1;
+  const plotWidth = Math.round(Math.max(LOSS_MIN_FIT_WIDTH, (frameWidth || 1000) - LOSS_AXIS_WIDTH - 2) * effectiveZoom);
+  const step = (plotWidth - 16) / current.length;
+  const center = (index: number) => 8 + index * step + step / 2;
+  const barWidth = Math.max(1, Math.min(6, step * .36));
+  const barGap = Math.min(1, step * .06);
+  const stride = LOSS_LABEL_STRIDES.find(value => value * step >= LOSS_LABEL_GAP) ?? 100;
   const ticks = Array.from({ length: 5 }, (_, index) => minimum + (maximum - minimum) * index / 4);
   const rule = current.find(item => item.classification_rule)?.classification_rule ?? 'Unknown, invalid or missing run limit snapshot';
   const description = `Insertion loss for ${current.length} current logical channels in run ${run.run_number}. Bars use the API classification. ${limits ? `Reference limits are too good below ${limits.too_good_below_db.toFixed(2)} and fail above ${limits.fail_above_db.toFixed(2)} dB.` : 'The saved limits could not be validated.'}`;
+  const hoveredItem = hovered === null ? null : current[hovered] ?? null;
+  const readingText = (item: ChannelAttempt) => `Channel ${item.logical_channel} · ${item.wavelength_1_nm} nm ${item.wavelength_1_il_db.toFixed(4)} dB · ${item.wavelength_2_nm} nm ${item.wavelength_2_il_db.toFixed(4)} dB · ${classificationLabels[item.classification ?? 'unknown']} · port p${item.physical_port}`;
+  const showLabel = (index: number) => {
+    if (hovered !== null) {
+      if (index === hovered) return true;
+      if (Math.abs(index - hovered) * step < LOSS_LABEL_GAP) return false;
+    }
+    const channel = current[index].logical_channel ?? 0;
+    // Channel 1 is labeled only when it does not crowd the first multiple of the stride.
+    return stride === 1 || channel % stride === 0 || (channel === 1 && (stride - 1) * step >= LOSS_LABEL_GAP);
+  };
   return <>
     <div className="live-unit-chart-controls">
       <div className="live-unit-legend">
         {(['pass', 'warning', 'fail', 'too_good', 'unknown'] as Classification[]).map(item => <span key={item}><i style={{ background: classificationColor(item) }} />{classificationLabels[item]}</span>)}
       </div>
-      <SegmentedControl label="Wavelength" value={wavelength} onChange={setWavelength} options={[
-        { value: 'both', label: 'Both' }, { value: 'first', label: `${firstNm} nm` }, { value: 'second', label: `${secondNm} nm` },
-      ]} describedBy="live-wavelength-scope" />
+      <div className="live-unit-chart-buttons">
+        {zoomable && <SegmentedControl label="Chart zoom" value={zoom} onChange={setZoom} options={LOSS_ZOOMS} describedBy="live-loss-zoom-note" />}
+        <SegmentedControl label="Wavelength" value={wavelength} onChange={setWavelength} options={[
+          { value: 'both', label: 'Both' }, { value: 'first', label: `${firstNm} nm` }, { value: 'second', label: `${secondNm} nm` },
+        ]} describedBy="live-wavelength-scope" />
+      </div>
     </div>
     {!limits && <p className="live-unit-warning" role="status">This run's saved limits could not be validated; reference lines are omitted.</p>}
     {limits && <div className="live-limit-legend" aria-label="Run limit reference lines">
@@ -296,36 +348,39 @@ function LossChart({ run, channels }: { run: UnitRun; channels: RunChannelsConne
       {limits.warning_enabled && limits.warning_above_db !== null && <span><i className="warning-line" />Warning above {limits.warning_above_db.toFixed(2)} dB</span>}
       <span><i className="fail-line" />Fail above {limits.fail_above_db.toFixed(2)} dB</span>
     </div>}
-    <p id="live-wavelength-scope" className="preview-note">Wavelength selection highlights this chart only; maps and tables keep both readings.</p>
-    <div className="live-unit-chart-scroll" tabIndex={0} role="region" aria-label="Insertion loss chart, scroll horizontally on narrow screens">
-      <svg viewBox="0 0 1000 250" role="img" aria-label={description}>
-        <title>{description}</title>
-        {ticks.map((tick, index) => <g key={tick}>
-          <line x1="50" x2="980" y1={y(tick)} y2={y(tick)} className="live-chart-grid" />
-          <text x="43" y={y(tick) + 4} className="live-chart-axis">{tick.toFixed(2)}</text>
-          {index === 0 && <text x="14" y="116" className="live-chart-axis" transform="rotate(-90 14 116)">insertion loss (dB)</text>}
-        </g>)}
-        {limits && <>
-          <line x1="50" x2="980" y1={y(limits.too_good_below_db)} y2={y(limits.too_good_below_db)} className="live-chart-too-good"><title>Too-good below {limits.too_good_below_db.toFixed(4)} dB</title></line>
-          {limits.warning_enabled && limits.warning_above_db !== null && <line x1="50" x2="980" y1={y(limits.warning_above_db)} y2={y(limits.warning_above_db)} className="live-chart-warning"><title>Warning above {limits.warning_above_db.toFixed(4)} dB</title></line>}
-          <line x1="50" x2="980" y1={y(limits.fail_above_db)} y2={y(limits.fail_above_db)} className="live-chart-fail"><title>Fail above {limits.fail_above_db.toFixed(4)} dB</title></line>
-        </>}
-        {current.map((item, index) => {
-          const center = 50 + index * step + step / 2;
-          const color = classificationColor(item.classification ?? 'unknown');
-          const showLabel = current.length <= 24 || index === 0 || (index + 1) % Math.ceil(current.length / 12) === 0 || item.classification !== 'pass';
-          return <g key={item.measurement_id}>
-            <rect x={center - 7} y={y(item.wavelength_1_il_db)} width="6" height={214 - y(item.wavelength_1_il_db)} rx="1.5" fill={color} opacity={wavelength === 'second' ? .16 : 1}>
-              <title>Channel {item.logical_channel}, {item.wavelength_1_nm} nm: {item.wavelength_1_il_db.toFixed(4)} dB, {classificationLabels[item.classification ?? 'unknown']}</title>
-            </rect>
-            <rect x={center + 1} y={y(item.wavelength_2_il_db)} width="6" height={214 - y(item.wavelength_2_il_db)} rx="1.5" fill={color} opacity={wavelength === 'first' ? .16 : .72}>
-              <title>Channel {item.logical_channel}, {item.wavelength_2_nm} nm: {item.wavelength_2_il_db.toFixed(4)} dB, {classificationLabels[item.classification ?? 'unknown']}</title>
-            </rect>
-            {showLabel && <text x={center} y="232" className="live-chart-channel">{item.logical_channel}</text>}
-          </g>;
-        })}
-        <text x="515" y="248" className="live-chart-label">logical channel</text>
+    <p id="live-wavelength-scope" className="preview-note">Wavelength selection highlights this chart only; maps and tables keep both readings.{zoomable && <span id="live-loss-zoom-note"> Zoom in to read individual channels, then scroll sideways.</span>}</p>
+    <p className="live-loss-readout" data-testid="live-loss-readout">{hoveredItem ? readingText(hoveredItem) : 'Hover over a bar to see its channel and both readings.'}</p>
+    <div className="live-loss-frame" ref={frameRef}>
+      <svg className="live-loss-axis" width={LOSS_AXIS_WIDTH} height="250" viewBox={`0 0 ${LOSS_AXIS_WIDTH} 250`} aria-hidden="true">
+        {ticks.map(tick => <text key={tick} x="43" y={y(tick) + 4} className="live-chart-axis">{tick.toFixed(2)}</text>)}
+        <text x="14" y="116" className="live-chart-axis" transform="rotate(-90 14 116)">insertion loss (dB)</text>
       </svg>
+      <div className="live-unit-chart-scroll" tabIndex={0} role="region" aria-label={zoomable ? 'Insertion loss chart, zoom and scroll horizontally to read each channel' : 'Insertion loss chart, scroll horizontally on narrow screens'}>
+        <svg width={plotWidth} height="250" viewBox={`0 0 ${plotWidth} 250`} role="img" aria-label={description} onMouseLeave={() => setHovered(null)}>
+          <title>{description}</title>
+          {ticks.map(tick => <line key={tick} x1="0" x2={plotWidth} y1={y(tick)} y2={y(tick)} className="live-chart-grid" />)}
+          {limits && <>
+            <line x1="0" x2={plotWidth} y1={y(limits.too_good_below_db)} y2={y(limits.too_good_below_db)} className="live-chart-too-good"><title>Too-good below {limits.too_good_below_db.toFixed(4)} dB</title></line>
+            {limits.warning_enabled && limits.warning_above_db !== null && <line x1="0" x2={plotWidth} y1={y(limits.warning_above_db)} y2={y(limits.warning_above_db)} className="live-chart-warning"><title>Warning above {limits.warning_above_db.toFixed(4)} dB</title></line>}
+            <line x1="0" x2={plotWidth} y1={y(limits.fail_above_db)} y2={y(limits.fail_above_db)} className="live-chart-fail"><title>Fail above {limits.fail_above_db.toFixed(4)} dB</title></line>
+          </>}
+          {hovered !== null && <rect x={center(hovered) - step / 2} y="10" width={step} height="226" className="live-chart-hover" />}
+          {current.map((item, index) => {
+            const middle = center(index);
+            const color = classificationColor(item.classification ?? 'unknown');
+            return <g key={item.measurement_id}>
+              <rect x={middle - barWidth - barGap / 2} y={y(item.wavelength_1_il_db)} width={barWidth} height={214 - y(item.wavelength_1_il_db)} rx={Math.min(1.5, barWidth / 3)} fill={color} opacity={wavelength === 'second' ? .16 : 1} />
+              <rect x={middle + barGap / 2} y={y(item.wavelength_2_il_db)} width={barWidth} height={214 - y(item.wavelength_2_il_db)} rx={Math.min(1.5, barWidth / 3)} fill={color} opacity={wavelength === 'first' ? .16 : .72} />
+              {showLabel(index) && <text x={middle} y="232" className={`live-chart-channel${index === hovered ? ' is-hovered' : ''}`}>{item.logical_channel}</text>}
+            </g>;
+          })}
+          {/* Full-height hover targets, one per channel, on top of the bars. */}
+          {current.map((item, index) => <rect key={`hit-${item.measurement_id}`} data-channel={item.logical_channel ?? undefined} x={center(index) - step / 2} y="10" width={step} height="226" className="live-chart-hit" onMouseEnter={() => setHovered(index)}>
+            <title>{readingText(item)}</title>
+          </rect>)}
+          <text x={plotWidth / 2} y="248" className="live-chart-label">logical channel</text>
+        </svg>
+      </div>
     </div>
     <p className="preview-note"><strong>Classification rule:</strong> {rule}.</p>
     {channels.incomplete && <p className="live-unit-warning">The 5,000-attempt cap was reached; channel evidence is incomplete.</p>}

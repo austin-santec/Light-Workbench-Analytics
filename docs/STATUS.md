@@ -1,3 +1,9 @@
+# Unit lookup loss chart zoom and hover readout
+
+Updated December 16, 2026. Frontend only (owner request 2026-12-16). **Insertion loss by logical channel** is drawn in CSS pixels instead of a scaled viewBox. Runs with more than 48 channels get a **Fit / 2× / 4× / 8×** zoom that widens the plot inside a sideways scroll while the dB axis stays fixed on the left. Every channel has a full-height hover target: it shades the channel, shows its number in bold under the bars (hiding labels that would crowd it), and a readout line above the chart gives channel, both wavelengths (4 decimals), classification and port. Channel labels use the smallest stride of 1, 2, 5, 10, 20, 50 or 100 that keeps them at least 24 px apart. The axis no longer dips below 0 dB when every value is nonnegative.
+
+Verification: typecheck, lint, build, `git diff --check` and `npm.cmd run test:browser` (47; the unit-detail check now covers the hover readout and hovered label, no zoom for 3 channels, and a synthetic 60-channel run: zoom buttons, 8× width, all labels at 8×, no label overlap at Fit or 8×, axis from 0.00). Live on the 288-channel unit: Fit labels every 20th channel, 8× every 2nd, hover readout and bold label match the hovered channel; phone width keeps the axis fixed with no page overflow.
+
 # Front-panel channel count cap raised to 500
 
 Updated December 16, 2026. Owner request 2026-12-16. Backend by Codex (brief `brief-channel-count-cap-500`), frontend by Claude. The shared `channel_count` report filter and the filter-options `channel_counts` list accept 1–500 (was 1–200), one named constant on each side; 500 matches the existing 500-item channel map cap. A 288-channel production unit in the test database had made filter-options return `schema_incompatible`, which blanked Overview.

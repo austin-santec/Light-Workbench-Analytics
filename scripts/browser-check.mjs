@@ -1971,12 +1971,57 @@ try {
     assert.equal(await cells.nth(0).getAttribute('data-detail'), 'Channel 1 · Pass\n1310 nm: 0.8123 dB (worst)\n1550 nm: 0.6456 dB\nEffective port p1; initial port p1');
     assert.equal(await cells.nth(1).getAttribute('aria-label'), 'Channel 2 · Fail; 1310 nm: 1.2000 dB; 1550 nm: 2.9876 dB (worst); Effective port p2; initial port p2');
     assert.ok((await cells.nth(2).getAttribute('data-detail')).includes('No current measurement in this run'));
+    const lossChart = page.getByRole('region', { name: 'Insertion loss chart, scroll horizontally on narrow screens' });
+    assert.equal(await page.getByRole('group', { name: 'Chart zoom' }).count(), 0);
+    await lossChart.locator('.live-chart-hit[data-channel="2"]').hover();
+    await assertText(page.getByTestId('live-loss-readout'), 'Channel 2 · 1310 nm 1.2000 dB · 1550 nm 2.9876 dB · Fail · port p2');
+    assert.equal(await lossChart.locator('.live-chart-channel.is-hovered').textContent(), '2');
     await page.unroute('**/api/v1/units/9002');
     await page.unroute('**/api/v1/runs/9201/channels');
+    await page.route('**/api/v1/units/9003', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      ...envelope,
+      unit: { unit_id: 9003, main_board_serial: 'DEMO-LIVE-003', part_number: 'DEMO-PN', unit_model: 'DEMO-MODEL-A', front_panel_channel_count: 60, created_at_utc: '2026-10-01T15:00:00Z', updated_at_utc: '2026-11-20T18:00:00Z' },
+      assignments: [{ assignment_id: 21, switch_serial: 'DEMO-SW-021', switch_model: 'OSX-150', firmware_version: null, cli_firmware_status: 'not_recorded', cli_firmware: null, installed_at_utc: '2026-10-01T16:00:00Z', installed_by: 'DEMO-OPERATOR-A', removed_at_utc: null, removed_by: null, removal_reason: null }],
+      assignments_incomplete: false, has_more: false,
+      runs: [{
+        run_id: 9202, assignment_id: 21, run_number: 2, run_started_at_utc: '2026-11-21T18:00:00Z', run_ended_at_utc: '2026-11-21T19:00:00Z',
+        tested_by: 'DEMO-OPERATOR-A', station_number: 1, wavelength_mode: 'SM', operating_band: 'O+C', front_panel_channel_count: 60,
+        part_number_snapshot: 'DEMO-PN', application_version: 'DEMO-1', completion_status: 'complete', run_purpose: 'production', analysis_status: 'included',
+        superseded_by_run_id: null, void_info: null, limits: null,
+        timing: { quality: 'confirmed', active_seconds: 3000, elapsed_seconds: 3600, stopped_seconds: 0, session_count: 1 },
+        counts: { logical_channels_measured: 60, failing_channels: 0, warning_channels: 0, extra_candidates_measured: 0 },
+      }],
+    }) }));
+    await page.route('**/api/v1/runs/9202/channels', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      ...envelope, run_id: 9202, extra_candidates: [], incomplete: false,
+      logical_channels: Array.from({ length: 60 }, (_, index) => ({ ...attempt(1, index + 1, index + 1, 1, 0.5 + index / 100, 0.6, true, 'pass'), measurement_id: 100 + index })),
+    }) }));
+    await visit('/unit?unit=9003');
+    const wideChart = page.getByRole('region', { name: 'Insertion loss chart, zoom and scroll horizontally to read each channel' });
+    await wideChart.waitFor();
+    const zoomGroup = page.getByRole('group', { name: 'Chart zoom' });
+    assert.deepEqual(await zoomGroup.getByRole('button').allTextContents(), ['Fit', '2×', '4×', '8×']);
+    const plot = wideChart.locator('svg');
+    const labelGaps = async () => {
+      const xs = await plot.locator('.live-chart-channel').evaluateAll(nodes => nodes.map(node => Number(node.getAttribute('x'))));
+      return Math.min(...xs.slice(1).map((x, index) => x - xs[index]));
+    };
+    const fitWidth = Number(await plot.getAttribute('width'));
+    assert.ok(await labelGaps() >= 24, 'fit labels do not overlap');
+    assert.ok(await plot.locator('.live-chart-channel').count() < 60);
+    await zoomGroup.getByRole('button', { name: '8×', exact: true }).click();
+    assert.equal(Number(await plot.getAttribute('width')), fitWidth * 8);
+    assert.equal(await plot.locator('.live-chart-channel').count(), 60);
+    assert.ok(await labelGaps() >= 24, 'zoomed labels do not overlap');
+    assert.equal(await plot.locator('.live-chart-hit').count(), 60);
+    const axisLabels = await page.locator('.live-loss-axis text').allTextContents();
+    assert.equal(axisLabels[0], '0.00');
+    await page.unroute('**/api/v1/units/9003');
+    await page.unroute('**/api/v1/runs/9202/channels');
     await page.unroute('**/api/v1/assignments/21/hardware');
     unitSearchMode = 'not_connected';
     runActivityMode = previousRunActivityMode;
-    check('Live unit detail lists the current reading for every mapped channel and the channel map tooltip shows both wavelengths');
+    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, and the loss chart hover readout and zoom keep channels readable');
   }
 
   await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Failures & replacements' }).click();

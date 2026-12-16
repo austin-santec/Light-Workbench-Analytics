@@ -190,8 +190,15 @@ button:disabled,select:disabled,input:disabled { cursor:default; }
 .live-limit-legend .warning-line { color:var(--warn-fg); border-top-style:dashed; }
 .live-limit-legend .fail-line { color:var(--bad-fg); }
 .live-unit-panel .segmented-control button { min-height:44px; }
-.live-unit-chart-scroll { max-width:100%; overflow-x:auto; }
-.live-unit-chart-scroll svg { display:block; width:100%; min-width:720px; height:auto; }
+.live-unit-chart-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.live-loss-readout { min-height:18px; margin:4px 0 0; color:var(--ink2); font:12px 'Geist Mono',monospace; font-variant-numeric:tabular-nums; }
+.live-loss-frame { display:flex; min-width:0; }
+.live-loss-axis { flex:none; display:block; }
+.live-unit-chart-scroll { flex:1; min-width:0; max-width:100%; overflow-x:auto; }
+.live-unit-chart-scroll svg { display:block; }
+.live-chart-hit { fill:transparent; cursor:crosshair; }
+.live-chart-hover { fill:var(--ink); opacity:.07; pointer-events:none; }
+.live-chart-channel.is-hovered { fill:var(--ink); font-weight:700; }
 .live-chart-grid { stroke:var(--grid); stroke-width:1; }
 .live-chart-axis { fill:var(--muted); font:10px 'Geist Mono',monospace; text-anchor:end; }
 .live-chart-label { fill:var(--muted); font:11px 'Geist',sans-serif; text-anchor:middle; }
