@@ -2093,7 +2093,11 @@ try {
     const mapGroup = page.getByRole('group', { name: 'Channel map readings' });
     assert.deepEqual(await mapGroup.getByRole('button').allTextContents(), ['Current run', 'Most recent']);
     assert.equal(latestRequests.includes(9204), false, 'other runs load only for Most recent');
+    assert.equal(await page.getByTestId('failing-channel-range').innerText(), '2-3');
     await mapGroup.getByRole('button', { name: 'Most recent', exact: true }).click();
+    // The copy range follows the map: the retest cleared channel 2; the stale-port channel 4 is not a verdict.
+    await assertText(page.locator('.trial-limits-copy'), '1 failing with saved limits in the most recent map');
+    assert.equal(await page.getByTestId('failing-channel-range').innerText(), '3');
     await assertText(page.getByTestId('latest-map-summary'), 'runs 1, 2 of this assignment');
     await assertText(page.getByTestId('latest-map-summary'), '1 fail · 0 warning · 2 need a reading');
     assert.match(await mapCell(2).getAttribute('class'), /classification-pass.*is-other-run/);
@@ -2105,12 +2109,13 @@ try {
     assert.equal(latestRequests.includes(9205), false, 'voided runs are not read');
     await mapGroup.getByRole('button', { name: 'Current run', exact: true }).click();
     assert.match(await mapCell(2).getAttribute('class'), /classification-fail/);
+    await assertText(page.getByTestId('failing-channel-range'), '2-3');
     for (const runId of [9203, 9204, 9205]) await page.unroute(`**/api/v1/runs/${runId}/channels`);
     await page.unroute('**/api/v1/units/9004');
     await page.unroute('**/api/v1/assignments/22/hardware');
     unitSearchMode = 'not_connected';
     runActivityMode = previousRunActivityMode;
-    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, the loss chart hover readout and zoom keep channels readable, custom limits recolor the page without saving, the failing channel range copies as ranges, and the Most recent channel map shows retests without voided runs or stale-port readings');
+    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, the loss chart hover readout and zoom keep channels readable, custom limits recolor the page without saving, the failing channel range copies as ranges, and the Most recent channel map shows retests without voided runs or stale-port readings, and the copy range follows the map');
   }
 
   await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Failures & replacements' }).click();

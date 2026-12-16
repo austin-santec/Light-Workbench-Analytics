@@ -14,6 +14,15 @@ export function latestMapRuns(runs: readonly UnitRun[], selected: UnitRun): { ru
 
 export interface LatestSource { run_id: number; run_number: number }
 
+/** Mapped channels whose newest reading fails and was taken on the channel's current port (stale-port readings need a retest, not a verdict). */
+export function latestFailingChannels(latest: LatestReadings, channelMap: readonly { logical_channel: number; effective_physical_port: number }[]): number[] {
+  const byChannel = new Map(latest.channels.logical_channels.map(item => [item.logical_channel as number, item]));
+  return channelMap.filter(item => {
+    const reading = byChannel.get(item.logical_channel);
+    return reading !== undefined && reading.physical_port === item.effective_physical_port && reading.classification === 'fail';
+  }).map(item => item.logical_channel);
+}
+
 export interface LatestReadings {
   /** One current attempt per logical channel: the newest written across the runs. */
   channels: RunChannelsConnectedResponse;

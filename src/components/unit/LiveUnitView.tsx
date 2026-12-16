@@ -23,7 +23,7 @@ import type { UnitHashRoute } from '../../lib/routes';
 import { loadFilterOptions, type FilterOptionsConnectedResponse } from '../../lib/api/filterOptions';
 import { filtersKey, NO_FILTERS, type ReportFilters } from '../../lib/api/reportFilters';
 import type { Choice, LiveWavelength, Purpose } from '../../types';
-import { latestMapRuns, mergeLatestReadings, type LatestReadings, type LatestSource } from '../../lib/latestReadings';
+import { latestFailingChannels, latestMapRuns, mergeLatestReadings, type LatestReadings, type LatestSource } from '../../lib/latestReadings';
 import { SegmentedControl } from '../SegmentedControl';
 import { CustomRangeInputs } from '../CustomRangeInputs';
 import { defaultCustomRange, type CustomPeriod, type PeriodRequest } from '../../lib/api/period';
@@ -708,6 +708,10 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
   const latestReadings: LatestReadings | null = mapView === 'latest' && latestState.kind === 'ready' && channelsState.kind === 'ready'
     ? mergeLatestReadings(channelsState.data, latestState.data, effectiveLimits)
     : null;
+  // The copy range follows the channel map: the selected run, or the most recent reading per mapped channel.
+  const copyFailing = mapView === 'latest'
+    ? latestReadings && hardwareState.kind === 'ready' ? latestFailingChannels(latestReadings, hardwareState.data.channel_map) : null
+    : displayChannelsState.kind === 'ready' ? failingChannels(displayChannelsState.data) : null;
 
   const openUnit = (unitId: number) => { setQuery(''); onNavigate(unitId, null); };
   const selectRun = (runId: number) => { if (route.unitId !== null) onNavigate(route.unitId, runId); };
@@ -745,7 +749,7 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
       {selectedRun && <Panel title="Limits" detail="Try other warning and fail limits on this page; nothing is saved.">
         <TrialLimits mode={limitMode} onModeChange={changeLimitMode} values={trialValues ?? { warning_above_db: null, fail_above_db: 3 }} onValuesChange={changeTrialValues} saved={savedLimits}
           counts={channelsState.kind === 'ready' && displayChannelsState.kind === 'ready' ? { saved: countCurrent(channelsState.data), trial: countCurrent(displayChannelsState.data) } : null}
-          failing={displayChannelsState.kind === 'ready' ? failingChannels(displayChannelsState.data) : null} activeLimitsLabel={trialActive ? 'custom limits' : 'saved limits'} />
+          failing={copyFailing} activeLimitsLabel={`${trialActive ? 'custom limits' : 'saved limits'}${mapView === 'latest' ? ' in the most recent map' : ''}`} />
       </Panel>}
       <Panel title="Insertion loss by logical channel" detail={`Current attempt per channel, colored by ${classificationSource}.`}>
         {displayChannelsState.kind === 'ready' && displayRun ? <LossChart key={displayRun.run_id} run={displayRun} channels={displayChannelsState.data} /> : <StateMessage state={channelsState} empty="Select a run to see measurements." />}
