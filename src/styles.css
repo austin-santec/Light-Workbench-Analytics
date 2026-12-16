@@ -231,8 +231,9 @@ button:disabled,select:disabled,input:disabled { cursor:default; }
 .live-channel-cell.classification-unknown { color:var(--muted); }
 .live-channel-cell.is-replaced { border:2px solid var(--accent); }
 .live-channel-cell.is-other-run { outline:1.5px dotted var(--ink2); outline-offset:-4px; }
-.live-map-controls { display:flex; justify-content:flex-end; margin:0 0 10px; }
-.live-map-summary { margin:0 0 10px; }
+.live-readings-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:0 0 12px; }
+.live-readings-bar .preview-note { margin:0; }
+.live-map-summary { margin:0 0 12px; }
 .live-unit-subsections { display:flex; flex-direction:column; gap:16px; }
 .live-unit-subsections h3 { margin:0 0 7px; font-size:13px; font-weight:600; }
 .live-unit-table { width:100%; min-width:640px; border-collapse:collapse; color:var(--ink2); font-size:12px; font-variant-numeric:tabular-nums; }

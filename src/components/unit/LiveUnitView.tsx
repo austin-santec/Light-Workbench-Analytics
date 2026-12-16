@@ -3,12 +3,8 @@ import {
   loadAssignmentHardware,
   loadRunChannels,
   loadUnitDetail,
-  RUN_PURPOSES,
   searchUnits,
   UnitLookupClientError,
-  unitSearchFiltersActive,
-  type UnitSearchFilters,
-  type UnitSearchPeriodKey,
   type AssignmentHardwareConnectedResponse,
   type ChannelAttempt,
   type Classification,
@@ -20,13 +16,9 @@ import {
   type UnitSearchConnectedResponse,
 } from '../../lib/api/unitLookup';
 import type { UnitHashRoute } from '../../lib/routes';
-import { loadFilterOptions, type FilterOptionsConnectedResponse } from '../../lib/api/filterOptions';
-import { filtersKey, NO_FILTERS, type ReportFilters } from '../../lib/api/reportFilters';
 import type { Choice, LiveWavelength, Purpose } from '../../types';
-import { latestFailingChannels, latestMapRuns, mergeLatestReadings, type LatestReadings, type LatestSource } from '../../lib/latestReadings';
+import { latestMapRuns, mergeLatestReadings, withoutStalePorts, type LatestReadings, type LatestSource } from '../../lib/latestReadings';
 import { SegmentedControl } from '../SegmentedControl';
-import { CustomRangeInputs } from '../CustomRangeInputs';
-import { defaultCustomRange, type CustomPeriod, type PeriodRequest } from '../../lib/api/period';
 import { applyTrialLimits, countCurrent, failingChannels, trialLimitProblem, trialRunLimits, type TrialLimitValues } from '../../lib/trialLimits';
 import { TrialLimits, type LimitMode } from './TrialLimits';
 
@@ -51,22 +43,6 @@ type AsyncState<T> =
   | { kind: 'failed'; message: string };
 
 interface KeyedState<T> { key: number | null; state: AsyncState<T> }
-
-type SearchPeriodChoice = UnitSearchPeriodKey | '' | 'custom';
-const SEARCH_PERIOD_CHOICES: { value: SearchPeriodChoice; label: string }[] = [
-  { value: '', label: 'Any time' }, { value: 'last_30_days', label: 'Last 30 days' }, { value: 'this_week', label: 'This week' },
-  { value: 'yesterday', label: 'Yesterday' }, { value: 'today', label: 'Today' },
-  { value: 'custom', label: 'Custom range' },
-];
-const SEARCH_PURPOSE_CHOICES = [
-  { key: 'any', label: 'All purposes', purposes: null },
-  { key: 'production', label: 'Production', purposes: ['production'] },
-  { key: 'engineering', label: 'Engineering', purposes: ['engineering'] },
-  { key: 'production_engineering', label: 'Prod + eng', purposes: ['production', 'engineering'] },
-  { key: 'training', label: 'Training', purposes: ['training'] },
-  { key: 'calibration', label: 'Calibration', purposes: ['calibration'] },
-] as const satisfies readonly { key: string; label: string; purposes: readonly Purpose[] | null }[];
-type SearchPurposeKey = typeof SEARCH_PURPOSE_CHOICES[number]['key'];
 
 interface LiveUnitViewProps {
   route: UnitHashRoute;
@@ -160,7 +136,7 @@ function Panel({ title, detail, children, className = '' }: { title: string; det
 }
 
 function SearchResults({ state, runnable, onOpen }: { state: AsyncState<UnitSearchConnectedResponse>; runnable: boolean; onOpen: (unitId: number) => void }) {
-  if (!runnable) return <p className="preview-note" role="status">Enter at least 2 characters of a main-board or switch serial, or set a filter.</p>;
+  if (!runnable) return <p className="preview-note" role="status">Enter at least 2 characters of a main-board or switch serial.</p>;
   if (state.kind !== 'ready') return <StateMessage state={state} />;
   if (state.data.items.length === 0) return <div className="live-unit-state" role="status">No units match.</div>;
   return <div className="live-unit-search-results" role="list" aria-label="Matching live units">
@@ -306,7 +282,8 @@ function useElementWidth<T extends HTMLElement>() {
   return [ref, width] as const;
 }
 
-function LossChart({ run, channels }: { run: UnitRun; channels: RunChannelsConnectedResponse }) {
+/** `runOf` is set in Most recent mode, where bars come from several runs. */
+function LossChart({ run, channels, runOf }: { run: UnitRun; channels: RunChannelsConnectedResponse; runOf?: Map<number, number> }) {
   const current = channels.logical_channels.filter(item => item.is_current).sort((a, b) => (a.logical_channel ?? 0) - (b.logical_channel ?? 0));
   const [wavelength, setWavelength] = useState<LiveWavelength>('both');
   const [zoom, setZoom] = useState<LossZoom>(1);
@@ -337,9 +314,9 @@ function LossChart({ run, channels }: { run: UnitRun; channels: RunChannelsConne
   const stride = LOSS_LABEL_STRIDES.find(value => value * step >= LOSS_LABEL_GAP) ?? 100;
   const ticks = Array.from({ length: 5 }, (_, index) => minimum + (maximum - minimum) * index / 4);
   const rule = current.find(item => item.classification_rule)?.classification_rule ?? 'Unknown, invalid or missing run limit snapshot';
-  const description = `Insertion loss for ${current.length} current logical channels in run ${run.run_number}. Bars are colored by classification. ${limits ? `Reference limits are too good below ${limits.too_good_below_db.toFixed(2)} and fail above ${limits.fail_above_db.toFixed(2)} dB.` : 'The saved limits could not be validated.'}`;
+  const description = `Insertion loss for ${current.length} current logical channels ${runOf ? 'with their newest reading across runs' : `in run ${run.run_number}`}. Bars are colored by classification. ${limits ? `Reference limits are too good below ${limits.too_good_below_db.toFixed(2)} and fail above ${limits.fail_above_db.toFixed(2)} dB.` : 'The saved limits could not be validated.'}`;
   const hoveredItem = hovered === null ? null : current[hovered] ?? null;
-  const readingText = (item: ChannelAttempt) => `Channel ${item.logical_channel} · ${item.wavelength_1_nm} nm ${item.wavelength_1_il_db.toFixed(4)} dB · ${item.wavelength_2_nm} nm ${item.wavelength_2_il_db.toFixed(4)} dB · ${classificationLabels[item.classification ?? 'unknown']} · port p${item.physical_port}`;
+  const readingText = (item: ChannelAttempt) => `Channel ${item.logical_channel} · ${item.wavelength_1_nm} nm ${item.wavelength_1_il_db.toFixed(4)} dB · ${item.wavelength_2_nm} nm ${item.wavelength_2_il_db.toFixed(4)} dB · ${classificationLabels[item.classification ?? 'unknown']} · port p${item.physical_port}${runOf ? ` · run ${runOf.get(item.measurement_id) ?? '—'}` : ''}`;
   const showLabel = (index: number) => {
     if (hovered !== null) {
       if (index === hovered) return true;
@@ -406,8 +383,13 @@ function LossChart({ run, channels }: { run: UnitRun; channels: RunChannelsConne
   </>;
 }
 
-type MapView = 'run' | 'latest';
-const MAP_VIEWS: Choice<MapView>[] = [{ value: 'run', label: 'Current run' }, { value: 'latest', label: 'Most recent' }];
+type ReadingsView = 'run' | 'latest';
+const READINGS_VIEWS: Choice<ReadingsView>[] = [{ value: 'run', label: 'Current run' }, { value: 'latest', label: 'Most recent' }];
+const READINGS_VIEW_KEY = 'lwa-unit-readings-view';
+
+function storedReadingsView(): ReadingsView {
+  try { return localStorage.getItem(READINGS_VIEW_KEY) === 'latest' ? 'latest' : 'run'; } catch { return 'run'; }
+}
 
 /** `latest` is set in Most recent mode: readings come from several runs and stale-port readings are not trusted. */
 function ChannelMap({ hardware, channels, latest }: { hardware: AssignmentHardwareConnectedResponse; channels: RunChannelsConnectedResponse; latest?: { sources: Map<number, LatestSource>; selectedRunId: number } }) {
@@ -443,9 +425,9 @@ function ChannelMap({ hardware, channels, latest }: { hardware: AssignmentHardwa
   </div>;
 }
 
-/** Counts for the most-recent map, using the same stale-port rule as the cells. */
-function LatestMapSummary({ hardware, latest, runs, olderOmitted, selectedRun }: { hardware: AssignmentHardwareConnectedResponse; latest: LatestReadings; runs: UnitRun[]; olderOmitted: boolean; selectedRun: UnitRun }) {
-  const byChannel = new Map(latest.channels.logical_channels.map(item => [item.logical_channel as number, item]));
+/** What the Most recent page is built from, with counts that use the same stale-port rule as the map. */
+function LatestSummary({ hardware, latest, runs, olderOmitted, selectedRun }: { hardware: AssignmentHardwareConnectedResponse; latest: LatestReadings; runs: UnitRun[]; olderOmitted: boolean; selectedRun: UnitRun }) {
+  const byChannel = new Map(latest.channels.logical_channels.filter(item => item.is_current).map(item => [item.logical_channel as number, item]));
   const counts = { fail: 0, warning: 0, missing: 0, other: 0 };
   for (const item of hardware.channel_map) {
     const reading = byChannel.get(item.logical_channel);
@@ -456,8 +438,8 @@ function LatestMapSummary({ hardware, latest, runs, olderOmitted, selectedRun }:
   }
   const numbers = runs.map(run => run.run_number).sort((a, b) => a - b);
   return <p className="preview-note live-map-summary" data-testid="latest-map-summary">
-    Newest reading per channel from {runs.length === 1 ? 'run' : 'runs'} {numbers.join(', ')} of this assignment ({selectedRun.wavelength_mode}, voided runs left out{olderOmitted ? '; older runs were not read' : ''}).
-    {' '}<strong>{counts.fail} fail · {counts.warning} warning · {counts.missing} need a reading</strong>; {counts.other} {counts.other === 1 ? 'channel comes' : 'channels come'} from a run other than the selected one (dotted outline).
+    Showing the newest reading per channel from {runs.length === 1 ? 'run' : 'runs'} {numbers.join(', ')} of this switch assignment ({selectedRun.wavelength_mode}, voided runs left out{olderOmitted ? '; older runs were not read' : ''}), colored with run {selectedRun.run_number}'s limits.
+    {' '}<strong>{counts.fail} fail · {counts.warning} warning · {counts.missing} need a reading</strong>; {counts.other} {counts.other === 1 ? 'channel comes' : 'channels come'} from a run other than run {selectedRun.run_number} (dotted outline on the map).
   </p>;
 }
 
@@ -479,7 +461,8 @@ function ReplacementHistory({ detail, hardware, onSelectRun }: { detail: UnitDet
   return <div className="table-scroll" tabIndex={0} role="region" aria-label="Replacement history, scroll horizontally on narrow screens"><table className="live-unit-table replacement-table"><thead><tr><th>At</th><th>Channel</th><th>Port move</th><th>Reason / by</th><th>Related run</th><th>Recommendation</th></tr></thead><tbody>{[...hardware.replacements].sort((a, b) => Date.parse(a.replaced_at_utc) - Date.parse(b.replaced_at_utc)).map(item => <tr key={item.replacement_id}><td><Time value={item.replaced_at_utc} /></td><th>{item.logical_channel}</th><td>p{item.previous_physical_port} → p{item.replacement_physical_port}</td><td>{item.reason}<small>{item.replaced_by}{item.notes ? ` · ${item.notes}` : ''}</small></td><td>{item.related_run_id && runIds.has(item.related_run_id) ? <button type="button" className="lnk table-link" onClick={() => onSelectRun(item.related_run_id as number)}>Run ID {item.related_run_id}</button> : item.related_run_id ?? '—'}</td><td>{item.source_recommendation_id ? `Recommendation ID ${item.source_recommendation_id}` : 'Not from a recommendation'}</td></tr>)}</tbody></table></div>;
 }
 
-function CurrentReadings({ channels, hardware }: { channels: RunChannelsConnectedResponse; hardware: AssignmentHardwareConnectedResponse | null }) {
+/** `runOf` is set in Most recent mode: a Run column is added, attempts count across runs and stale-port readings need a retest. */
+function CurrentReadings({ channels, hardware, runOf }: { channels: RunChannelsConnectedResponse; hardware: AssignmentHardwareConnectedResponse | null; runOf?: Map<number, number> }) {
   const attemptCounts = new Map<number, number>();
   for (const attempt of channels.logical_channels) {
     if (attempt.logical_channel !== null) attemptCounts.set(attempt.logical_channel, (attemptCounts.get(attempt.logical_channel) ?? 0) + 1);
@@ -489,15 +472,20 @@ function CurrentReadings({ channels, hardware }: { channels: RunChannelsConnecte
   const channelNumbers = [...new Set([...current.keys(), ...(hardware?.channel_map.map(item => item.logical_channel) ?? [])])].sort((a, b) => a - b);
   if (channelNumbers.length === 0) return <div className="live-unit-state">No logical-channel readings in this run.</div>;
   const first = [...current.values()][0];
+  const effectivePort = new Map(hardware?.channel_map.map(item => [item.logical_channel, item.effective_physical_port]) ?? []);
+  const columns = runOf ? 9 : 8;
   return <div className="table-scroll current-readings-scroll" tabIndex={0} role="region" aria-label="Current readings, scroll to see every channel">
     <table className="live-unit-table current-readings-table">
-      <thead><tr><th>Channel</th><th>Port</th><th>{first ? `${first.wavelength_1_nm} nm` : 'Wavelength 1'}</th><th>{first ? `${first.wavelength_2_nm} nm` : 'Wavelength 2'}</th><th>Worst</th><th>State</th><th>Attempts</th><th>Written</th></tr></thead>
+      <thead><tr><th>Channel</th>{runOf && <th>Run</th>}<th>Port</th><th>{first ? `${first.wavelength_1_nm} nm` : 'Wavelength 1'}</th><th>{first ? `${first.wavelength_2_nm} nm` : 'Wavelength 2'}</th><th>Worst</th><th>State</th><th>Attempts</th><th>Written</th></tr></thead>
       <tbody>{channelNumbers.map(channel => {
         const item = current.get(channel);
-        if (!item) return <tr key={channel} className="superseded-row"><th>{channel}</th><td colSpan={7}>No current measurement in this run</td></tr>;
+        if (!item) return <tr key={channel} className="superseded-row"><th>{channel}</th><td colSpan={columns - 1}>{runOf ? 'Not measured in any listed run' : 'No current measurement in this run'}</td></tr>;
+        const port = effectivePort.get(channel);
+        if (runOf && port !== undefined && port !== item.physical_port) return <tr key={channel} className="superseded-row"><th>{channel}</th><td>{runOf.get(item.measurement_id) ?? '—'}</td><td colSpan={columns - 2}>Latest reading was on p{item.physical_port}, before the port changed to p{port}; needs a retest</td></tr>;
         const classification = item.classification ?? 'unknown';
         return <tr key={channel}>
           <th>{channel}</th>
+          {runOf && <td>{runOf.get(item.measurement_id) ?? '—'}</td>}
           <td>p{item.physical_port}</td>
           <td title={`${item.wavelength_1_il_db.toFixed(4)} dB`}>{item.wavelength_1_il_db.toFixed(2)}</td>
           <td title={`${item.wavelength_2_il_db.toFixed(4)} dB`}>{item.wavelength_2_il_db.toFixed(2)}</td>
@@ -511,7 +499,8 @@ function CurrentReadings({ channels, hardware }: { channels: RunChannelsConnecte
   </div>;
 }
 
-function Attempts({ channels }: { channels: RunChannelsConnectedResponse }) {
+/** `runOf` is set in Most recent mode, where attempts span runs and each is labeled with its run. */
+function Attempts({ channels, runOf }: { channels: RunChannelsConnectedResponse; runOf?: Map<number, number> }) {
   const groups = new Map<number, ChannelAttempt[]>();
   for (const attempt of channels.logical_channels) {
     if (attempt.logical_channel === null) continue;
@@ -520,7 +509,7 @@ function Attempts({ channels }: { channels: RunChannelsConnectedResponse }) {
   const included = new Set([...groups.entries()].filter(([, attempts]) => attempts.length > 1 || attempts.some(item => item.is_current && item.classification !== 'pass' && item.classification !== 'unknown')).map(([channel]) => channel));
   const rows = channels.logical_channels.filter(item => item.logical_channel !== null && included.has(item.logical_channel));
   if (rows.length === 0) return <div className="live-unit-state">No repeated, failing, warning or too-good logical-channel attempts.</div>;
-  return <div className="table-scroll" tabIndex={0} role="region" aria-label="Measurement attempts, scroll horizontally on narrow screens"><table className="live-unit-table attempts-table"><thead><tr><th>Channel</th><th>Attempt</th><th>Port</th><th>Wavelength 1</th><th>Wavelength 2</th><th>State</th><th>Written</th><th>By</th></tr></thead><tbody>{rows.map(item => <tr key={item.measurement_id} className={item.is_current ? '' : 'superseded-row'}><th>{item.logical_channel}</th><td>#{item.attempt_number}</td><td>p{item.physical_port}</td><td title={item.wavelength_1_il_db.toFixed(4)}>{item.wavelength_1_nm} nm · {item.wavelength_1_il_db.toFixed(2)}</td><td title={item.wavelength_2_il_db.toFixed(4)}>{item.wavelength_2_nm} nm · {item.wavelength_2_il_db.toFixed(2)}</td><td>{item.is_current ? `Current · ${classificationLabels[item.classification ?? 'unknown']}` : 'Superseded'}</td><td><Time value={item.written_at_utc} /></td><td>{item.written_by}</td></tr>)}</tbody></table></div>;
+  return <div className="table-scroll" tabIndex={0} role="region" aria-label="Measurement attempts, scroll horizontally on narrow screens"><table className="live-unit-table attempts-table"><thead><tr><th>Channel</th><th>Attempt</th><th>Port</th><th>Wavelength 1</th><th>Wavelength 2</th><th>State</th><th>Written</th><th>By</th></tr></thead><tbody>{rows.map(item => <tr key={item.measurement_id} className={item.is_current ? '' : 'superseded-row'}><th>{item.logical_channel}</th><td>{runOf ? `Run ${runOf.get(item.measurement_id) ?? '—'} · ` : ''}#{item.attempt_number}</td><td>p{item.physical_port}</td><td title={item.wavelength_1_il_db.toFixed(4)}>{item.wavelength_1_nm} nm · {item.wavelength_1_il_db.toFixed(2)}</td><td title={item.wavelength_2_il_db.toFixed(4)}>{item.wavelength_2_nm} nm · {item.wavelength_2_il_db.toFixed(2)}</td><td>{item.is_current ? `Current · ${classificationLabels[item.classification ?? 'unknown']}` : 'Superseded'}</td><td><Time value={item.written_at_utc} /></td><td>{item.written_by}</td></tr>)}</tbody></table></div>;
 }
 
 function SavedAnalyses({ analyses }: { analyses: ReplacementAnalysisItem[] }) {
@@ -543,38 +532,18 @@ function UnitNotFound({ message, onBack }: { message: string; onBack: () => void
 export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
   const [query, setQuery] = useState(route.serial ?? '');
   const [searchSnapshot, setSearchSnapshot] = useState<{ key: string; state: AsyncState<UnitSearchConnectedResponse> }>({ key: '', state: { kind: 'idle' } });
-  const [periodChoice, setPeriodChoice] = useState<SearchPeriodChoice>('');
-  const [customRange, setCustomRange] = useState<CustomPeriod>(defaultCustomRange);
-  const period = useMemo<PeriodRequest | null>(() => periodChoice === 'custom' ? customRange : periodChoice || null, [customRange, periodChoice]);
-  const periodKey = periodChoice === 'custom' ? `custom:${customRange.start_date}:${customRange.end_date}` : periodChoice;
-  const [purposeKey, setPurposeKey] = useState<SearchPurposeKey>('any');
-  const [filters, setFilters] = useState<ReportFilters>(NO_FILTERS);
-  const [filterOptions, setFilterOptions] = useState<FilterOptionsConnectedResponse | null>(null);
-  const purposes = (SEARCH_PURPOSE_CHOICES.find(item => item.key === purposeKey) ?? SEARCH_PURPOSE_CHOICES[0]).purposes;
-  const search = useMemo<UnitSearchFilters>(() => ({ period, purposes, filters }), [filters, period, purposes]);
-  const filtersActive = unitSearchFiltersActive(search);
   const trimmedQuery = query.trim();
-  const searchRunnable = trimmedQuery.length >= 2 || (trimmedQuery.length === 0 && filtersActive);
-  const searchKey = `${trimmedQuery.toLocaleLowerCase()}|${periodKey}|${purposeKey}|${filtersKey(filters)}`;
+  const searchRunnable = trimmedQuery.length >= 2;
+  const searchKey = trimmedQuery.toLocaleLowerCase();
   const searchState: AsyncState<UnitSearchConnectedResponse> = !searchRunnable
     ? { kind: 'idle' }
     : searchSnapshot.key === searchKey ? searchSnapshot.state : { kind: 'loading' };
-  const setFilter = <K extends keyof ReportFilters>(key: K, value: ReportFilters[K]) => setFilters(current => ({ ...current, [key]: value }));
-  const clearFilters = () => { setPeriodChoice(''); setPurposeKey('any'); setFilters(NO_FILTERS); };
-
-  useEffect(() => {
-    const controller = new AbortController();
-    loadFilterOptions(purposes ?? RUN_PURPOSES, controller.signal)
-      .then(result => setFilterOptions(result.data_source === 'test_database' ? result : null))
-      .catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) setFilterOptions(null); });
-    return () => controller.abort();
-  }, [purposes]);
   const [detailSnapshot, setDetailSnapshot] = useState<KeyedState<UnitDetailConnectedResponse>>({ key: null, state: { kind: 'idle' } });
   const [channelsSnapshot, setChannelsSnapshot] = useState<KeyedState<RunChannelsConnectedResponse>>({ key: null, state: { kind: 'idle' } });
   const [hardwareSnapshot, setHardwareSnapshot] = useState<KeyedState<AssignmentHardwareConnectedResponse>>({ key: null, state: { kind: 'idle' } });
   const [limitMode, setLimitMode] = useState<LimitMode>('saved');
   const [trialValues, setTrialValues] = useState<TrialLimitValues | null>(storedTrialLimits);
-  const [mapView, setMapView] = useState<MapView>('run');
+  const [readingsView, setReadingsView] = useState<ReadingsView>(storedReadingsView);
   const [latestAttempt, setLatestAttempt] = useState(0);
   const [latestSnapshot, setLatestSnapshot] = useState<{ key: string | null; state: AsyncState<{ run: UnitRun; channels: RunChannelsConnectedResponse }[]> }>({ key: null, state: { kind: 'idle' } });
   const runChannelsCache = useRef(new Map<number, RunChannelsConnectedResponse>());
@@ -586,7 +555,7 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
     if (!searchRunnable) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      searchUnits(trimmed, controller.signal, search).then(result => {
+      searchUnits(trimmed, controller.signal).then(result => {
         if (result.data_source !== 'test_database') {
           setSearchSnapshot({ key: searchKey, state: { kind: 'failed', message: result.data_source === 'not_connected' ? 'Live reporting is no longer connected.' : 'Search result not found.' } });
           return;
@@ -604,7 +573,7 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
       });
     }, 250);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [onNavigate, route.unitId, search, searchKey, searchRunnable, trimmedQuery]);
+  }, [onNavigate, route.unitId, searchKey, searchRunnable, trimmedQuery]);
 
   useEffect(() => {
     hardwareCache.current.clear();
@@ -682,11 +651,11 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
   };
   const classificationSource = trialActive ? 'your custom limits (not saved)' : 'the API classification';
 
-  // Most recent map: the newest reading per channel across this assignment's runs, loaded only when asked for.
+  // Most recent: the newest reading per channel across this assignment's runs, loaded only when asked for.
   const latestPlan = useMemo(() => detail && selectedRun ? latestMapRuns(detail.runs, selectedRun) : null, [detail, selectedRun]);
   const latestKey = latestPlan ? latestPlan.runs.map(run => run.run_id).join(',') : null;
   useEffect(() => {
-    if (mapView !== 'latest' || !latestPlan || latestKey === null) return;
+    if (readingsView !== 'latest' || !latestPlan || latestKey === null) return;
     const controller = new AbortController();
     const pending = latestPlan.runs.filter(run => !runChannelsCache.current.has(run.run_id));
     const worker = async () => {
@@ -703,15 +672,31 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
       if (!(error instanceof DOMException && error.name === 'AbortError')) setLatestSnapshot({ key: latestKey, state: { kind: 'failed', message: error instanceof LatestLoadError ? error.message : requestFailure(error) } });
     });
     return () => controller.abort();
-  }, [latestAttempt, latestKey, latestPlan, mapView]);
+  }, [latestAttempt, latestKey, latestPlan, readingsView]);
   const latestState: AsyncState<{ run: UnitRun; channels: RunChannelsConnectedResponse }[]> = latestKey !== null && latestSnapshot.key === latestKey ? latestSnapshot.state : { kind: 'loading' };
-  const latestReadings: LatestReadings | null = mapView === 'latest' && latestState.kind === 'ready' && channelsState.kind === 'ready'
+  const latestView = readingsView === 'latest';
+  const latestReadings: LatestReadings | null = latestView && latestState.kind === 'ready' && channelsState.kind === 'ready'
     ? mergeLatestReadings(channelsState.data, latestState.data, effectiveLimits)
     : null;
-  // The copy range follows the channel map: the selected run, or the most recent reading per mapped channel.
-  const copyFailing = mapView === 'latest'
-    ? latestReadings && hardwareState.kind === 'ready' ? latestFailingChannels(latestReadings, hardwareState.data.channel_map) : null
-    : displayChannelsState.kind === 'ready' ? failingChannels(displayChannelsState.data) : null;
+  const ports = hardwareState.kind === 'ready' ? hardwareState.data.channel_map : null;
+  // What every reading panel shows: the selected run, or (Most recent) the newest reading per channel plus each channel's history.
+  // Most recent waits for the hardware map, which decides whether a reading is still on the channel's port.
+  const pageChannelsState: AsyncState<RunChannelsConnectedResponse> = !latestView ? displayChannelsState
+    : channelsState.kind !== 'ready' ? channelsState
+      : latestState.kind === 'failed' ? latestState
+        : hardwareState.kind === 'failed' || hardwareState.kind === 'not_found' ? hardwareState
+          : latestReadings && ports ? { kind: 'ready', data: latestReadings.channels } : { kind: 'loading' };
+  // Charts, counts and the copy range leave out readings taken on a port the channel no longer uses.
+  const verdictChannels = pageChannelsState.kind === 'ready' ? (latestView && ports ? withoutStalePorts(pageChannelsState.data, ports) : pageChannelsState.data) : null;
+  const savedCounts = !latestView
+    ? channelsState.kind === 'ready' ? countCurrent(channelsState.data) : null
+    : latestState.kind === 'ready' && channelsState.kind === 'ready' && ports ? countCurrent(withoutStalePorts(mergeLatestReadings(channelsState.data, latestState.data, savedLimits).channels, ports)) : null;
+  const runOf = latestView ? latestReadings?.runOf : undefined;
+  const retryLatest = () => { setLatestSnapshot({ key: null, state: { kind: 'loading' } }); setLatestAttempt(value => value + 1); };
+  const changeReadingsView = (view: ReadingsView) => {
+    setReadingsView(view);
+    try { localStorage.setItem(READINGS_VIEW_KEY, view); } catch { /* Storage is optional. */ }
+  };
 
   const openUnit = (unitId: number) => { setQuery(''); onNavigate(unitId, null); };
   const selectRun = (runId: number) => { if (route.unitId !== null) onNavigate(route.unitId, runId); };
@@ -722,21 +707,18 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
       <label className="live-unit-search"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5L21 21" /></svg><span className="sr-only">Look up a live unit</span><input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Main-board or switch serial" aria-describedby="live-unit-search-help" /></label>
     </div>
     <div className="live-unit-source"><LiveBadge /><span id="live-unit-search-help">Searches the connected read-only test database. Timestamps display locally; hover or focus them for UTC.</span></div>
-    {filterOptions && <div className="live-unit-filters" role="group" aria-label="Unit search filters">
-      <label title="Period"><select aria-label="Period filter" value={periodChoice} onChange={event => setPeriodChoice(SEARCH_PERIOD_CHOICES.find(item => item.value === event.target.value)?.value ?? '')}>{SEARCH_PERIOD_CHOICES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-      {periodChoice === 'custom' && <CustomRangeInputs idPrefix="unit-search-range" value={customRange} onChange={setCustomRange} />}
-      <label title="Run purpose"><select aria-label="Run purpose filter" value={purposeKey} onChange={event => setPurposeKey(SEARCH_PURPOSE_CHOICES.find(item => item.key === event.target.value)?.key ?? 'any')}>{SEARCH_PURPOSE_CHOICES.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label>
-      <label title="Model"><select aria-label="Model filter" value={filters.switch_model ?? ''} onChange={event => setFilter('switch_model', event.target.value || null)}><option value="">All models</option>{filterOptions.switch_models.map(model => <option key={model} value={model}>{model}</option>)}</select></label>
-      <label title="Mode"><select aria-label="Mode filter" value={filters.wavelength_mode ?? ''} onChange={event => setFilter('wavelength_mode', event.target.value === 'SM' || event.target.value === 'MM' ? event.target.value : null)}><option value="">SM + MM</option>{filterOptions.wavelength_modes.map(mode => <option key={mode} value={mode}>{mode}</option>)}</select></label>
-      <label title="Channels"><select aria-label="Channels filter" value={filters.channel_count ?? ''} onChange={event => setFilter('channel_count', event.target.value ? Number(event.target.value) : null)}><option value="">All channels</option>{filterOptions.channel_counts.map(count => <option key={count} value={count}>{count} channels</option>)}</select></label>
-      <label title="Station"><select aria-label="Station filter" value={filters.station ?? ''} onChange={event => setFilter('station', event.target.value ? Number(event.target.value) : null)}><option value="">All stations</option>{filterOptions.stations.map(station => <option key={station} value={station}>Station {station}</option>)}</select></label>
-      <label title="Operator"><select aria-label="Operator filter" value={filters.operator ?? ''} onChange={event => setFilter('operator', event.target.value || null)}><option value="">All operators</option>{filterOptions.operators.map(name => <option key={name} value={name}>Operator {name}</option>)}</select></label>
-      <button type="button" aria-label="Clear filters" title="Clear filters" onClick={clearFilters} disabled={!filtersActive}>Clear</button>
-    </div>}
-    {filterOptions && filtersActive && <p className="preview-note">Lists units with at least one run matching every filter. Last run and run count cover the whole unit. Model, Mode, Channels, Station and Operator choices come from the last 30 days.</p>}
     <SearchResults state={searchState} runnable={searchRunnable} onOpen={openUnit} />
+    {detail && selectedRun && !invalidRun && <div className="live-readings-bar">
+      <SegmentedControl label="Readings shown on this page" value={readingsView} onChange={changeReadingsView} options={READINGS_VIEWS} describedBy="live-readings-note" />
+      <span id="live-readings-note" className="preview-note">{latestView
+        ? 'Newest reading per channel across this switch\'s runs, so retests show the unit as it is now.'
+        : `Readings from run ${selectedRun.run_number} only.`}</span>
+    </div>}
+    {latestView && detail && selectedRun && !invalidRun && (latestState.kind === 'failed'
+      ? <div className="live-unit-state" role="status">{latestState.message} <button type="button" className="lnk" onClick={retryLatest}>Retry</button></div>
+      : latestReadings && latestPlan && hardwareState.kind === 'ready' && <LatestSummary hardware={hardwareState.data} latest={latestReadings} runs={latestPlan.runs} olderOmitted={latestPlan.omitted > 0 || detail.has_more} selectedRun={selectedRun} />)}
 
-    {route.unitId === null && <section className="empty-state"><h1>Live unit lookup</h1><p>Search by a main-board or current/historical switch serial, or set filters to browse matching units, then open one.</p></section>}
+    {route.unitId === null && <section className="empty-state"><h1>Live unit lookup</h1><p>Search by a main-board or current/historical switch serial, then open a unit.</p></section>}
     {detailState.kind === 'loading' && <div className="live-unit-state" role="status">Loading unit detail…</div>}
     {detailState.kind === 'failed' && <div className="live-unit-state" role="status">{detailState.message}</div>}
     {detailState.kind === 'not_found' && <UnitNotFound message="The requested unit does not exist in the connected lookup." onBack={() => onNavigate(null, null)} />}
@@ -748,37 +730,31 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
       <Timeline detail={detail} hardware={hardwareState} />
       {selectedRun && <Panel title="Limits" detail="Try other warning and fail limits on this page; nothing is saved.">
         <TrialLimits mode={limitMode} onModeChange={changeLimitMode} values={trialValues ?? { warning_above_db: null, fail_above_db: 3 }} onValuesChange={changeTrialValues} saved={savedLimits}
-          counts={channelsState.kind === 'ready' && displayChannelsState.kind === 'ready' ? { saved: countCurrent(channelsState.data), trial: countCurrent(displayChannelsState.data) } : null}
-          failing={copyFailing} activeLimitsLabel={`${trialActive ? 'custom limits' : 'saved limits'}${mapView === 'latest' ? ' in the most recent map' : ''}`} />
+          counts={savedCounts && verdictChannels ? { saved: savedCounts, trial: countCurrent(verdictChannels) } : null}
+          failing={verdictChannels ? failingChannels(verdictChannels) : null} activeLimitsLabel={`${trialActive ? 'custom limits' : 'saved limits'}${latestView ? ' in the most recent readings' : ''}`} />
       </Panel>}
-      <Panel title="Insertion loss by logical channel" detail={`Current attempt per channel, colored by ${classificationSource}.`}>
-        {displayChannelsState.kind === 'ready' && displayRun ? <LossChart key={displayRun.run_id} run={displayRun} channels={displayChannelsState.data} /> : <StateMessage state={channelsState} empty="Select a run to see measurements." />}
+      <Panel title="Insertion loss by logical channel" detail={`${latestView ? 'Newest reading per channel across runs' : 'Current attempt per channel'}, colored by ${classificationSource}.`}>
+        {verdictChannels && displayRun ? <LossChart key={`${displayRun.run_id}-${readingsView}`} run={displayRun} channels={verdictChannels} runOf={runOf} /> : <StateMessage state={pageChannelsState} empty="Select a run to see measurements." />}
       </Panel>
       <div className="live-unit-two-column">
-        <Panel title="Channel map" detail={mapView === 'latest' ? 'Newest reading per logical channel across this assignment\'s runs, so retests show the unit as it is now.' : 'Effective port per logical channel; replaced cells retain initial-port history.'}>
-          <div className="live-map-controls"><SegmentedControl label="Channel map readings" value={mapView} onChange={setMapView} options={MAP_VIEWS} /></div>
-          {hardwareState.kind !== 'ready' || displayChannelsState.kind !== 'ready'
-            ? <StateMessage state={hardwareState.kind !== 'ready' ? hardwareState : channelsState} empty="Select a run to see its assignment map." />
-            : mapView === 'run' ? <ChannelMap hardware={hardwareState.data} channels={displayChannelsState.data} />
-              : latestState.kind === 'failed' ? <div className="live-unit-state" role="status">{latestState.message} <button type="button" className="lnk" onClick={() => { setLatestSnapshot({ key: null, state: { kind: 'loading' } }); setLatestAttempt(value => value + 1); }}>Retry</button></div>
-                : latestReadings && latestPlan && selectedRun ? <>
-                  <LatestMapSummary hardware={hardwareState.data} latest={latestReadings} runs={latestPlan.runs} olderOmitted={latestPlan.omitted > 0 || detail.has_more} selectedRun={selectedRun} />
-                  <ChannelMap hardware={hardwareState.data} channels={latestReadings.channels} latest={{ sources: latestReadings.sources, selectedRunId: selectedRun.run_id }} />
-                </> : <div className="live-unit-state" role="status">Loading the newest reading for every channel…</div>}
+        <Panel title="Channel map" detail={latestView ? 'Newest reading per logical channel; dotted cells come from another run.' : 'Effective port per logical channel; replaced cells retain initial-port history.'}>
+          {hardwareState.kind === 'ready' && pageChannelsState.kind === 'ready'
+            ? <ChannelMap hardware={hardwareState.data} channels={pageChannelsState.data} latest={latestView && latestReadings && selectedRun ? { sources: latestReadings.sources, selectedRunId: selectedRun.run_id } : undefined} />
+            : <StateMessage state={hardwareState.kind !== 'ready' ? hardwareState : pageChannelsState} empty="Select a run to see its assignment map." />}
         </Panel>
         <Panel title="Extra ports" detail="Current run candidates, confirmed hardware evidence and latest spare designation.">
           {hardwareState.kind === 'ready' && displayChannelsState.kind === 'ready' && selectedRun ? <ExtraPorts run={selectedRun} channels={displayChannelsState.data} hardware={hardwareState.data} /> : <StateMessage state={hardwareState.kind !== 'ready' ? hardwareState : channelsState} empty="Select a run to see extra ports." />}
         </Panel>
       </div>
-      <Panel title="Current readings" detail="Latest attempt for every logical channel in the selected run, in dB.">
-        {displayChannelsState.kind === 'ready' ? <CurrentReadings channels={displayChannelsState.data} hardware={hardwareState.kind === 'ready' ? hardwareState.data : null} /> : <StateMessage state={channelsState} empty="Select a run to see current readings." />}
+      <Panel title="Current readings" detail={latestView ? 'Newest reading for every logical channel across runs, with its run, in dB.' : 'Latest attempt for every logical channel in the selected run, in dB.'}>
+        {pageChannelsState.kind === 'ready' ? <CurrentReadings channels={pageChannelsState.data} hardware={hardwareState.kind === 'ready' ? hardwareState.data : null} runOf={runOf} /> : <StateMessage state={pageChannelsState} empty="Select a run to see current readings." />}
       </Panel>
       <div className="live-unit-two-column history-columns">
         <Panel title="Replacement history" detail="CHANNEL_REPLACEMENTS, oldest first.">
           {hardwareState.kind === 'ready' ? <ReplacementHistory detail={detail} hardware={hardwareState.data} onSelectRun={selectRun} /> : <StateMessage state={hardwareState} empty="Select a run to see replacement history." />}
         </Panel>
-        <Panel title="Measurement attempts" detail="Repeated attempts and current fail, warning or too-good channels.">
-          {displayChannelsState.kind === 'ready' ? <Attempts channels={displayChannelsState.data} /> : <StateMessage state={channelsState} empty="Select a run to see attempts." />}
+        <Panel title="Measurement attempts" detail={latestView ? 'Retests across runs and newest fail, warning or too-good channels.' : 'Repeated attempts and current fail, warning or too-good channels.'}>
+          {pageChannelsState.kind === 'ready' ? <Attempts channels={pageChannelsState.data} runOf={runOf} /> : <StateMessage state={pageChannelsState} empty="Select a run to see attempts." />}
         </Panel>
       </div>
       <Panel title="Saved analyses" detail="Historical recommendations and recorded replacement linkage; not final disposition evidence.">

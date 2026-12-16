@@ -1813,59 +1813,21 @@ try {
     unitSearchMode = 'connected';
     await visit('/unit');
     await page.getByRole('heading', { name: 'Live unit lookup' }).waitFor();
-    const filterRow = page.getByRole('group', { name: 'Unit search filters' });
-    await filterRow.waitFor();
-    assert.deepEqual(await filterRow.getByLabel('Period filter', { exact: true }).locator('option').allTextContents(), ['Any time', 'Last 30 days', 'This week', 'Yesterday', 'Today', 'Custom range']);
-    assert.deepEqual(await filterRow.getByLabel('Run purpose filter', { exact: true }).locator('option').allTextContents(), ['All purposes', 'Production', 'Engineering', 'Prod + eng', 'Training', 'Calibration']);
-    assert.deepEqual(await filterRow.getByLabel('Channels filter', { exact: true }).locator('option').allTextContents().then(names => names.slice(0, 1)), ['All channels']);
-    assert.equal(await filterRow.getByLabel('Operator filter', { exact: true }).locator('option').nth(1).textContent(), 'Operator DEMO-OPERATOR-A');
-    assert.equal(await filterRow.getByRole('button', { name: 'Clear filters' }).isDisabled(), true);
-    const lastSearchMatches = async (expected, label) => {
-      for (let attempt = 0; attempt < 100; attempt += 1) {
-        const last = unitSearchRequests.at(-1);
-        if (last && Object.entries(expected).every(([key, value]) => key === 'purpose'
-          ? last.searchParams.getAll('purpose').join(',') === value
-          : last.searchParams.get(key) === value)) return;
-        await page.waitForTimeout(50);
-      }
-      assert.fail(`unit search did not send ${label}`);
-    };
-    await filterRow.getByLabel('Station filter', { exact: true }).selectOption('2');
-    await lastSearchMatches({ q: null, station: '2', period: null, purpose: '' }, 'a station without a serial');
-    await filterRow.getByLabel('Operator filter', { exact: true }).selectOption('DEMO-OPERATOR-A');
-    await lastSearchMatches({ q: null, station: '2', operator: 'DEMO-OPERATOR-A' }, 'a station and operator without a serial');
-    await filterRow.getByLabel('Operator filter', { exact: true }).selectOption('');
-    await lastSearchMatches({ q: null, station: '2', operator: null }, 'the station without an operator');
+    assert.equal(await page.getByRole('group', { name: 'Unit search filters' }).count(), 0, 'unit lookup has no search filters');
+    await page.getByText('Enter at least 2 characters of a main-board or switch serial.').waitFor();
+    const searchBox = page.getByRole('searchbox', { name: 'Look up a live unit' });
+    await searchBox.fill('DEMO');
     await page.getByRole('list', { name: 'Matching live units' }).getByText('DEMO-LIVE-001').waitFor();
-    await page.getByText('Lists units with at least one run matching every filter', { exact: false }).waitFor();
-    await filterRow.getByLabel('Period filter', { exact: true }).selectOption('this_week');
-    await filterRow.getByLabel('Run purpose filter', { exact: true }).selectOption('production_engineering');
-    await page.getByRole('searchbox', { name: 'Look up a live unit' }).fill('DEMO');
-    await lastSearchMatches({ q: 'DEMO', station: '2', period: 'this_week', purpose: 'production,engineering' }, 'serial, period, purpose and station');
-    await page.getByRole('list', { name: 'Matching live units' }).waitFor();
+    assert.deepEqual([...unitSearchRequests.at(-1).searchParams.keys()], ['q']);
     unitSearchMode = 'mismatched';
-    await filterRow.getByLabel('Model filter', { exact: true }).selectOption('DEMO-MODEL-A');
+    await searchBox.fill('DEMO-L');
     await page.getByRole('status').filter({ hasText: 'The live response was not recognized.' }).waitFor();
     unitSearchMode = 'connected';
-    await filterRow.getByRole('button', { name: 'Clear filters' }).click();
-    await lastSearchMatches({ q: 'DEMO', station: null, period: null, switch_model: null, purpose: '' }, 'the cleared filters');
-    assert.deepEqual([...unitSearchRequests.at(-1).searchParams.keys()], ['q']);
-    await filterRow.getByLabel('Period filter', { exact: true }).selectOption('custom');
-    const unitRange = filterRow.getByRole('group', { name: 'Custom date range' });
-    await unitRange.getByLabel('From').fill('2026-11-02');
-    await unitRange.getByLabel('To').fill('2026-11-08');
-    await lastSearchMatches({ q: 'DEMO', period: 'custom', start_date: '2026-11-02', end_date: '2026-11-08' }, 'the custom range');
-    await page.getByRole('list', { name: 'Matching live units' }).waitFor();
-    await filterRow.getByRole('button', { name: 'Clear filters' }).click();
-    await lastSearchMatches({ q: 'DEMO', period: null, start_date: null, end_date: null }, 'the cleared custom range');
-    assert.deepEqual([...unitSearchRequests.at(-1).searchParams.keys()], ['q']);
-    await page.getByRole('list', { name: 'Matching live units' }).waitFor();
-    assert.equal(await filterRow.getByRole('button', { name: 'Clear filters' }).isDisabled(), true);
-    await page.getByRole('searchbox', { name: 'Look up a live unit' }).fill('');
-    await page.getByText('Enter at least 2 characters of a main-board or switch serial, or set a filter.').waitFor();
+    await searchBox.fill('');
+    await page.getByText('Enter at least 2 characters of a main-board or switch serial.').waitFor();
     unitSearchMode = 'not_connected';
     runActivityMode = previousRunActivityMode;
-    check('Live unit search filters browse without a serial, combine with a serial, reject mismatched echoes, and clear back to a serial-only search');
+    check('Live unit search is serial-only: no filter row, a serial-only request, and a mismatched echo is rejected');
   }
 
   {
@@ -2090,15 +2052,17 @@ try {
     const mapCell = channel => page.getByRole('list', { name: /^Live logical channel map/ }).getByRole('listitem').nth(channel - 1);
     await mapCell(2).waitFor();
     assert.match(await mapCell(2).getAttribute('class'), /classification-fail/);
-    const mapGroup = page.getByRole('group', { name: 'Channel map readings' });
-    assert.deepEqual(await mapGroup.getByRole('button').allTextContents(), ['Current run', 'Most recent']);
+    assert.equal(await page.getByRole('group', { name: 'Unit search filters' }).count(), 0);
+    const viewGroup = page.getByRole('group', { name: 'Readings shown on this page' });
+    assert.deepEqual(await viewGroup.getByRole('button').allTextContents(), ['Current run', 'Most recent']);
+    await assertText(page.locator('#live-readings-note'), 'Readings from run 1 only.');
     assert.equal(latestRequests.includes(9204), false, 'other runs load only for Most recent');
     assert.equal(await page.getByTestId('failing-channel-range').innerText(), '2-3');
-    await mapGroup.getByRole('button', { name: 'Most recent', exact: true }).click();
-    // The copy range follows the map: the retest cleared channel 2; the stale-port channel 4 is not a verdict.
-    await assertText(page.locator('.trial-limits-copy'), '1 failing with saved limits in the most recent map');
+    await viewGroup.getByRole('button', { name: 'Most recent', exact: true }).click();
+    // The whole page follows: the retest cleared channel 2; the stale-port channel 4 is not a verdict.
+    await assertText(page.locator('.trial-limits-copy'), '1 failing with saved limits in the most recent readings');
     assert.equal(await page.getByTestId('failing-channel-range').innerText(), '3');
-    await assertText(page.getByTestId('latest-map-summary'), 'runs 1, 2 of this assignment');
+    await assertText(page.getByTestId('latest-map-summary'), 'runs 1, 2 of this switch assignment');
     await assertText(page.getByTestId('latest-map-summary'), '1 fail · 0 warning · 2 need a reading');
     assert.match(await mapCell(2).getAttribute('class'), /classification-pass.*is-other-run/);
     assert.match(await mapCell(2).getAttribute('data-detail'), /From run 2, written 2026-11-23T18:10:00Z/);
@@ -2106,16 +2070,35 @@ try {
     assert.match(await mapCell(4).getAttribute('class'), /classification-unknown/);
     assert.match(await mapCell(4).getAttribute('data-detail'), /Latest reading was on p4, before the port changed; needs a retest/);
     assert.match(await mapCell(5).getAttribute('data-detail'), /Not measured in any listed run/);
+    const latestRows = page.getByRole('region', { name: 'Current readings, scroll to see every channel' }).locator('tbody tr');
+    assert.deepEqual(await page.locator('.current-readings-table thead th').allTextContents(), ['Channel', 'Run', 'Port', '1310 nm', '1550 nm', 'Worst', 'State', 'Attempts', 'Written']);
+    assert.deepEqual((await latestRows.nth(1).locator('td').allTextContents()).slice(0, 1).concat(await latestRows.nth(1).locator('.reading-state').allTextContents()), ['2', 'Pass']);
+    assert.equal(await latestRows.nth(1).locator('td').nth(6).textContent(), '2', 'attempts count across runs');
+    await assertText(latestRows.nth(3), 'before the port changed to p9; needs a retest');
+    await assertText(latestRows.nth(4), 'Not measured in any listed run');
+    const latestChart = page.getByRole('region', { name: 'Insertion loss chart, scroll horizontally on narrow screens' });
+    assert.equal(await latestChart.locator('.live-chart-hit').count(), 3, 'stale-port readings are left off the chart');
+    await latestChart.locator('.live-chart-hit[data-channel="2"]').hover();
+    await assertText(page.getByTestId('live-loss-readout'), 'Channel 2 · 1310 nm 1.3000 dB');
+    await assertText(page.getByTestId('live-loss-readout'), 'run 2');
+    const attemptsTable = page.getByRole('region', { name: 'Measurement attempts, scroll horizontally on narrow screens' });
+    await assertText(attemptsTable, 'Run 1 · #1');
+    await assertText(attemptsTable, 'Run 2 · #1');
     assert.equal(latestRequests.includes(9205), false, 'voided runs are not read');
-    await mapGroup.getByRole('button', { name: 'Current run', exact: true }).click();
+    await page.reload();
+    await page.getByTestId('latest-map-summary').waitFor();
+    assert.equal(await viewGroup.getByRole('button', { name: 'Most recent', exact: true }).getAttribute('aria-pressed'), 'true', 'the setting is remembered');
+    await viewGroup.getByRole('button', { name: 'Current run', exact: true }).click();
     assert.match(await mapCell(2).getAttribute('class'), /classification-fail/);
     await assertText(page.getByTestId('failing-channel-range'), '2-3');
+    assert.equal(await page.getByTestId('latest-map-summary').count(), 0);
+    await page.evaluate(() => localStorage.removeItem('lwa-unit-readings-view'));
     for (const runId of [9203, 9204, 9205]) await page.unroute(`**/api/v1/runs/${runId}/channels`);
     await page.unroute('**/api/v1/units/9004');
     await page.unroute('**/api/v1/assignments/22/hardware');
     unitSearchMode = 'not_connected';
     runActivityMode = previousRunActivityMode;
-    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, the loss chart hover readout and zoom keep channels readable, custom limits recolor the page without saving, the failing channel range copies as ranges, and the Most recent channel map shows retests without voided runs or stale-port readings, and the copy range follows the map');
+    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, the loss chart hover readout and zoom keep channels readable, custom limits recolor the page without saving, the failing channel range copies as ranges, and the page-wide Most recent setting shows retests across the map, chart, readings, attempts and copy range without voided runs or stale-port readings');
   }
 
   await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Failures & replacements' }).click();

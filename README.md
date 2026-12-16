@@ -140,7 +140,7 @@ docs/                    Design audit, proposed plan, status, notices
 - Overview Period, Run purpose and filters drive every live panel; the run activity card keeps its own window. Failures uses one lifted range for replacement activity, current unit status and recommendation linkage.
 - Periods are Pacific dates. Last 30 days and This week include today up to now. **Custom range** shows From/To date inputs (both inclusive, at most 366 days, not after today) on Overview, Failures and Unit lookup.
 - Recently finished units supports serial search, model/station filters, sorting and empty states over the live response. Its **Finished | Recently tested** toggle (remembered in this browser) switches to every unit with a measurement saved in the range, finished or not, with its current status.
-- Unit lookup searches the test database by main-board or switch serial and filters, and shows one unit's full detail.
+- Unit lookup searches the test database by main-board or switch serial and shows one unit's full detail, either for the selected run or (Most recent) the newest reading per channel across that switch's runs.
 - Query console shows the reviewed granted schema, editable read-only SQL, bounded table/chart results, TSV copy, CSV export, inline sanitized errors, and browser-local draft/history. Cancel aborts only the browser request.
 - Unsupported actions retain their design appearance as native disabled previews with visible explanation. Saved views/queries, sharing, parameters, Overview pinning, server-side query cancellation, and production metric semantics are deferred.
 
