@@ -2054,9 +2054,63 @@ try {
     await page.unroute('**/api/v1/units/9003');
     await page.unroute('**/api/v1/runs/9202/channels');
     await page.unroute('**/api/v1/assignments/21/hardware');
+
+    // Most recent channel map: a full run, a later retest of channel 2, and a voided run that must be ignored.
+    const retestRun = (runId, runNumber, startedAt, measured, voided = false) => ({
+      run_id: runId, assignment_id: 22, run_number: runNumber, run_started_at_utc: startedAt, run_ended_at_utc: startedAt.replace('T18', 'T19'),
+      tested_by: 'DEMO-OPERATOR-A', station_number: 1, wavelength_mode: 'SM', operating_band: 'O+C', front_panel_channel_count: 5,
+      part_number_snapshot: 'DEMO-PN', application_version: 'DEMO-1', completion_status: 'complete', run_purpose: 'production', analysis_status: 'included',
+      superseded_by_run_id: null, void_info: voided ? { voided_at_utc: '2026-11-24T18:00:00Z', voided_by: 'DEMO-OPERATOR-A', reason: 'DEMO void' } : null,
+      limits: { model: 'OSX-150', wavelength_mode: 'SM', too_good_below_db: 0.5, warning_enabled: true, warning_above_db: 2.25, fail_above_db: 2.5 },
+      timing: { quality: 'confirmed', active_seconds: 600, elapsed_seconds: 900, stopped_seconds: 0, session_count: 1 },
+      counts: { logical_channels_measured: measured, failing_channels: 0, warning_channels: 0, extra_candidates_measured: 0 },
+    });
+    const retestAttempt = (id, channel, port, il, writtenAt, classification) => ({ ...attempt(1, channel, port, 1, il, 0.6, true, classification), measurement_id: id, written_at_utc: writtenAt });
+    const channelsBody = (runId, logical_channels) => ({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...envelope, run_id: runId, extra_candidates: [], incomplete: false, logical_channels }) });
+    const latestRequests = [];
+    await page.route('**/api/v1/units/9004', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      ...envelope,
+      unit: { unit_id: 9004, main_board_serial: 'DEMO-LIVE-004', part_number: 'DEMO-PN', unit_model: 'DEMO-MODEL-A', front_panel_channel_count: 5, created_at_utc: '2026-10-01T15:00:00Z', updated_at_utc: '2026-11-20T18:00:00Z' },
+      assignments: [{ assignment_id: 22, switch_serial: 'DEMO-SW-022', switch_model: 'OSX-150', firmware_version: null, cli_firmware_status: 'not_recorded', cli_firmware: null, installed_at_utc: '2026-10-01T16:00:00Z', installed_by: 'DEMO-OPERATOR-A', removed_at_utc: null, removed_by: null, removal_reason: null }],
+      assignments_incomplete: false, has_more: false,
+      runs: [retestRun(9205, 3, '2026-11-24T18:00:00Z', 1, true), retestRun(9204, 2, '2026-11-23T18:00:00Z', 1), retestRun(9203, 1, '2026-11-22T18:00:00Z', 4)],
+    }) }));
+    await page.route('**/api/v1/runs/9203/channels', route => { latestRequests.push(9203); return route.fulfill(channelsBody(9203, [
+      retestAttempt(301, 1, 1, 1.1, '2026-11-22T18:10:00Z', 'pass'), retestAttempt(302, 2, 2, 2.9, '2026-11-22T18:11:00Z', 'fail'),
+      retestAttempt(303, 3, 3, 2.8, '2026-11-22T18:12:00Z', 'fail'), retestAttempt(304, 4, 4, 1.0, '2026-11-22T18:13:00Z', 'pass'),
+    ])); });
+    await page.route('**/api/v1/runs/9204/channels', route => { latestRequests.push(9204); return route.fulfill(channelsBody(9204, [retestAttempt(311, 2, 2, 1.3, '2026-11-23T18:10:00Z', 'pass')])); });
+    await page.route('**/api/v1/runs/9205/channels', route => { latestRequests.push(9205); return route.fulfill(channelsBody(9205, [retestAttempt(321, 3, 3, 1.2, '2026-11-24T18:10:00Z', 'pass')])); });
+    await page.route('**/api/v1/assignments/22/hardware', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      ...envelope, assignment_id: 22, replacements: [], extra_ports: [], spares: [], analyses: [], incomplete: false,
+      // Channel 4 moved to p9 after run 1, so its p4 reading is stale; channel 5 was never measured.
+      channel_map: [1, 2, 3, 4, 5].map(channel => ({ logical_channel: channel, initial_physical_port: channel, effective_physical_port: channel === 4 ? 9 : channel, is_replaced: channel === 4, latest_replaced_at_utc: channel === 4 ? '2026-11-22T20:00:00Z' : null })),
+    }) }));
+    await visit('/unit?unit=9004&run=9203');
+    const mapCell = channel => page.getByRole('list', { name: /^Live logical channel map/ }).getByRole('listitem').nth(channel - 1);
+    await mapCell(2).waitFor();
+    assert.match(await mapCell(2).getAttribute('class'), /classification-fail/);
+    const mapGroup = page.getByRole('group', { name: 'Channel map readings' });
+    assert.deepEqual(await mapGroup.getByRole('button').allTextContents(), ['Current run', 'Most recent']);
+    assert.equal(latestRequests.includes(9204), false, 'other runs load only for Most recent');
+    await mapGroup.getByRole('button', { name: 'Most recent', exact: true }).click();
+    await assertText(page.getByTestId('latest-map-summary'), 'runs 1, 2 of this assignment');
+    await assertText(page.getByTestId('latest-map-summary'), '1 fail · 0 warning · 2 need a reading');
+    assert.match(await mapCell(2).getAttribute('class'), /classification-pass.*is-other-run/);
+    assert.match(await mapCell(2).getAttribute('data-detail'), /From run 2, written 2026-11-23T18:10:00Z/);
+    assert.match(await mapCell(3).getAttribute('class'), /classification-fail/);
+    assert.match(await mapCell(4).getAttribute('class'), /classification-unknown/);
+    assert.match(await mapCell(4).getAttribute('data-detail'), /Latest reading was on p4, before the port changed; needs a retest/);
+    assert.match(await mapCell(5).getAttribute('data-detail'), /Not measured in any listed run/);
+    assert.equal(latestRequests.includes(9205), false, 'voided runs are not read');
+    await mapGroup.getByRole('button', { name: 'Current run', exact: true }).click();
+    assert.match(await mapCell(2).getAttribute('class'), /classification-fail/);
+    for (const runId of [9203, 9204, 9205]) await page.unroute(`**/api/v1/runs/${runId}/channels`);
+    await page.unroute('**/api/v1/units/9004');
+    await page.unroute('**/api/v1/assignments/22/hardware');
     unitSearchMode = 'not_connected';
     runActivityMode = previousRunActivityMode;
-    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, the loss chart hover readout and zoom keep channels readable, custom limits recolor the page without saving, and the failing channel range copies as ranges');
+    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, the loss chart hover readout and zoom keep channels readable, custom limits recolor the page without saving, the failing channel range copies as ranges, and the Most recent channel map shows retests without voided runs or stale-port readings');
   }
 
   await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Failures & replacements' }).click();
