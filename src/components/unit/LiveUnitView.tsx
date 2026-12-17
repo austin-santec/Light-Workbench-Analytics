@@ -14,12 +14,13 @@ import {
   type UnitDetailConnectedResponse,
   type UnitRun,
   type UnitSearchConnectedResponse,
+  type RunLimits,
 } from '../../lib/api/unitLookup';
 import type { UnitHashRoute } from '../../lib/routes';
 import type { Choice, LiveWavelength, Purpose } from '../../types';
 import { latestMapRuns, mergeLatestReadings, withoutStalePorts, type LatestReadings, type LatestSource } from '../../lib/latestReadings';
 import { SegmentedControl } from '../SegmentedControl';
-import { applyTrialLimits, countCurrent, failingChannels, trialLimitProblem, warningOrFailingChannels, trialRunLimits, type TrialLimitValues } from '../../lib/trialLimits';
+import { applyTrialLimits, classifyWithLimits, countCurrent, failingChannels, trialLimitProblem, warningOrFailingChannels, trialRunLimits, type TrialLimitValues } from '../../lib/trialLimits';
 import { TrialLimits, type LimitMode } from './TrialLimits';
 
 const TRIAL_LIMITS_KEY = 'lwa-unit-trial-limits';
@@ -369,7 +370,7 @@ function LossChart({ run, channels, runOf }: { run: UnitRun; channels: RunChanne
       {limits.warning_enabled && limits.warning_above_db !== null && <span><i className="warning-line" />Warning above {limits.warning_above_db.toFixed(2)} dB</span>}
       <span><i className="fail-line" />Fail above {limits.fail_above_db.toFixed(2)} dB</span>
     </div>}
-    <p id="live-wavelength-scope" className="preview-note">Wavelength selection highlights this chart only; maps and tables keep both readings.{zoomable && <span id="live-loss-zoom-note"> Zoom in to read individual channels, then scroll sideways.</span>}</p>
+    <p id="live-wavelength-scope" className="preview-note">Wavelength selection highlights this chart only; the channel map has its own wavelength setting and tables keep both readings.{zoomable && <span id="live-loss-zoom-note"> Zoom in to read individual channels, then scroll sideways.</span>}</p>
     <p className="live-loss-readout" data-testid="live-loss-readout">{hoveredItem ? readingText(hoveredItem) : 'Hover over a bar to see its channel and both readings.'}</p>
     <div className="live-loss-frame" ref={frameRef}>
       <svg className="live-loss-axis" width={LOSS_AXIS_WIDTH} height="250" viewBox={`0 0 ${LOSS_AXIS_WIDTH} 250`} aria-hidden="true">
@@ -416,22 +417,42 @@ function storedReadingsView(): ReadingsView {
   try { return localStorage.getItem(READINGS_VIEW_KEY) === 'latest' ? 'latest' : 'run'; } catch { return 'run'; }
 }
 
-/** `latest` is set in Most recent mode: readings come from several runs and stale-port readings are not trusted. */
-function ChannelMap({ hardware, channels, latest }: { hardware: AssignmentHardwareConnectedResponse; channels: RunChannelsConnectedResponse; latest?: { sources: Map<number, LatestSource>; selectedRunId: number } }) {
+type MapWavelength = 'worst' | 'first' | 'second';
+
+/**
+ * `latest` is set in Most recent mode: readings come from several runs and stale-port readings are not trusted.
+ * `limits` are the page's active limits; a single-wavelength view reclassifies that reading alone with them.
+ */
+function ChannelMap({ hardware, channels, latest, limits }: { hardware: AssignmentHardwareConnectedResponse; channels: RunChannelsConnectedResponse; latest?: { sources: Map<number, LatestSource>; selectedRunId: number }; limits: RunLimits | null }) {
+  const [chosenWavelength, setWavelength] = useState<MapWavelength>('worst');
   const currentByChannel = new Map(channels.logical_channels.filter(item => item.is_current && item.logical_channel !== null).map(item => [item.logical_channel as number, item]));
   if (hardware.channel_map.length === 0) return <div className="live-unit-state">No channel map was recorded for this assignment.</div>;
-  return <div className="unit-channel-map live-channel-map" role="list" aria-label={latest ? 'Live logical channel map, most recent reading per channel' : 'Live logical channel map'}>
+  const sample = channels.logical_channels[0];
+  const firstNm = sample?.wavelength_1_nm ?? 1310;
+  const secondNm = sample?.wavelength_2_nm ?? 1550;
+  // Without validated limits a single reading cannot be classified, so only the run's own worst-of-both verdict is shown.
+  const wavelength: MapWavelength = limits ? chosenWavelength : 'worst';
+  const shownNm = wavelength === 'first' ? firstNm : wavelength === 'second' ? secondNm : null;
+  return <>
+    <div className="live-map-controls">
+      <SegmentedControl label="Channel map wavelength" value={wavelength} onChange={setWavelength} disabledValues={limits ? [] : ['first', 'second']} describedBy="live-map-wavelength-note" options={[
+        { value: 'first', label: `${firstNm} only` }, { value: 'second', label: `${secondNm} only` }, { value: 'worst', label: 'Worst of both' },
+      ]} />
+      <span id="live-map-wavelength-note" className="preview-note">{shownNm === null ? 'Each cell shows the worse of its two readings.' : `Each cell shows and is colored by its ${shownNm} nm reading alone.`}</span>
+    </div>
+    <div className="unit-channel-map live-channel-map" role="list" aria-label={`${latest ? 'Live logical channel map, most recent reading per channel' : 'Live logical channel map'}${shownNm === null ? '' : `, ${shownNm} nm only`}`}>
     {hardware.channel_map.map(item => {
       const reading = currentByChannel.get(item.logical_channel);
       const source = latest?.sources.get(item.logical_channel);
       // A reading taken on a port the channel no longer uses says nothing about the current hardware.
       const stalePort = latest !== undefined && reading !== undefined && reading.physical_port !== item.effective_physical_port;
       const measurement = stalePort ? undefined : reading;
-      const classification = measurement?.classification ?? 'unknown';
-      const worst = measurement ? Math.max(measurement.wavelength_1_il_db, measurement.wavelength_2_il_db) : null;
+      const single = measurement && limits && wavelength !== 'worst' ? (wavelength === 'first' ? measurement.wavelength_1_il_db : measurement.wavelength_2_il_db) : null;
+      const classification = single !== null && limits ? classifyWithLimits(single, single, limits) : measurement?.classification ?? 'unknown';
+      const shown = single ?? (measurement ? Math.max(measurement.wavelength_1_il_db, measurement.wavelength_2_il_db) : null);
       const otherRun = latest !== undefined && source !== undefined && source.run_id !== latest.selectedRunId;
       const lines = [
-        `Channel ${item.logical_channel}${measurement ? ` · ${classificationLabels[classification]}` : ''}`,
+        `Channel ${item.logical_channel}${measurement ? ` · ${classificationLabels[classification]}${shownNm === null ? '' : ` at ${shownNm} nm`}` : ''}`,
         ...(measurement ? [
           `${measurement.wavelength_1_nm} nm: ${measurement.wavelength_1_il_db.toFixed(4)} dB${measurement.wavelength_1_il_db >= measurement.wavelength_2_il_db ? ' (worst)' : ''}`,
           `${measurement.wavelength_2_nm} nm: ${measurement.wavelength_2_il_db.toFixed(4)} dB${measurement.wavelength_2_il_db > measurement.wavelength_1_il_db ? ' (worst)' : ''}`,
@@ -444,10 +465,11 @@ function ChannelMap({ hardware, channels, latest }: { hardware: AssignmentHardwa
       const title = lines.join('\n');
       return <div role="listitem" tabIndex={0} key={item.logical_channel} title={title} aria-label={lines.join('; ')} data-detail={title} data-source-run={source?.run_number} className={`live-channel-cell classification-${classification}${item.is_replaced ? ' is-replaced' : ''}${otherRun ? ' is-other-run' : ''}`}>
         <span><small>{item.logical_channel}</small><strong>p{item.effective_physical_port}</strong></span>
-        <b>{worst === null ? '—' : worst.toFixed(2)}</b>
+        <b>{shown === null ? '—' : shown.toFixed(2)}</b>
       </div>;
     })}
-  </div>;
+    </div>
+  </>;
 }
 
 /** What the Most recent page is built from, with counts that use the same stale-port rule as the map. */
@@ -808,7 +830,7 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
       <div className="live-unit-two-column">
         <Panel title="Channel map" detail={latestView ? 'Newest reading per logical channel; dotted cells come from another run.' : 'Effective port per logical channel; replaced cells retain initial-port history.'}>
           {hardwareState.kind === 'ready' && pageChannelsState.kind === 'ready'
-            ? <ChannelMap hardware={hardwareState.data} channels={pageChannelsState.data} latest={latestView && latestReadings && selectedRun ? { sources: latestReadings.sources, selectedRunId: selectedRun.run_id } : undefined} />
+            ? <ChannelMap hardware={hardwareState.data} channels={pageChannelsState.data} latest={latestView && latestReadings && selectedRun ? { sources: latestReadings.sources, selectedRunId: selectedRun.run_id } : undefined} limits={effectiveLimits} />
             : <StateMessage state={hardwareState.kind !== 'ready' ? hardwareState : pageChannelsState} empty="Select a run to see its assignment map." />}
         </Panel>
         <Panel title="Extra ports" detail="Current run candidates, confirmed hardware evidence and latest spare designation.">

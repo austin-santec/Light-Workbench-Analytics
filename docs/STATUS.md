@@ -1,3 +1,8 @@
+# Channel map wavelength
+
+Updated December 17, 2026. Frontend only (owner request 2026-12-17). The unit lookup **Channel map** has a **1310 only / 1550 only / Worst of both** control (default Worst of both, the previous behavior). A single-wavelength view shows that reading in each cell and colors it by that reading alone, classified with the page's active limits (saved or custom) in the backend order (fail, too good, warning, pass). It follows Current run / Most recent and the stale-port rule like the rest of the map. The single-wavelength options are disabled when the run's saved limits could not be validated. The chart, tables, counts and copy ranges keep their worst-of-both verdicts. The setting is not saved.
+
+Verification: typecheck, lint, build, `git diff --check` and `npm.cmd run test:browser` (47) twice; the synthetic 3-channel unit checks that channel 2 is Pass at 1310 (1.20) and Fail at 1550 (2.99). Live on the 288-channel unit, run 4: 49 fail / 24 warning with worst of both, 26 fail / 6 warning at 1310 only, and 44 fail / 24 warning at 1550 only.
 # Copy warning channel range
 
 Updated December 17, 2026. Frontend only (owner request 2026-12-17). The unit lookup **Limits** panel has a **Copy warning channel range** button below **Copy failing channel range**. It copies every channel above the warning limit, so warning and failing channels together, as ascending ranges under the active limits (saved or custom) and the page's Current run / Most recent setting. Each button keeps its own copied status. With warning turned off in custom limits it matches the failing range.

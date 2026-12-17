@@ -1942,7 +1942,23 @@ try {
     assert.equal(await cells.nth(0).getAttribute('data-detail'), 'Channel 1 · Pass\n1310 nm: 0.8123 dB (worst)\n1550 nm: 0.6456 dB\nEffective port p1; initial port p1');
     assert.equal(await cells.nth(1).getAttribute('aria-label'), 'Channel 2 · Fail; 1310 nm: 1.2000 dB; 1550 nm: 2.9876 dB (worst); Effective port p2; initial port p2');
     assert.ok((await cells.nth(2).getAttribute('data-detail')).includes('No current measurement in this run'));
-    const lossChart = page.getByRole('region', { name: 'Insertion loss chart, scroll horizontally on narrow screens' });
+    // Channel map wavelength: one wavelength alone is shown and reclassified with the active limits; worst of both is the default.
+    const mapWavelength = page.getByRole('group', { name: 'Channel map wavelength' });
+    assert.deepEqual(await mapWavelength.getByRole('button').allTextContents(), ['1310 only', '1550 only', 'Worst of both']);
+    assert.equal(await mapWavelength.getByRole('button', { name: 'Worst of both' }).getAttribute('aria-pressed'), 'true');
+    await mapWavelength.getByRole('button', { name: '1310 only' }).click();
+    await page.getByRole('list', { name: 'Live logical channel map, 1310 nm only' }).waitFor();
+    assert.match(await cells.nth(1).getAttribute('class'), /classification-pass/);
+    assert.equal(await cells.nth(1).locator('b').innerText(), '1.20');
+    assert.ok((await cells.nth(1).getAttribute('data-detail')).startsWith('Channel 2 · Pass at 1310 nm\n'));
+    await assertText(page.locator('#live-map-wavelength-note'), 'colored by its 1310 nm reading alone');
+    await mapWavelength.getByRole('button', { name: '1550 only' }).click();
+    assert.match(await cells.nth(1).getAttribute('class'), /classification-fail/);
+    assert.equal(await cells.nth(1).locator('b').innerText(), '2.99');
+    assert.equal(await cells.nth(0).locator('b').innerText(), '0.65');
+    assert.ok((await cells.nth(2).getAttribute('data-detail')).includes('No current measurement in this run'));
+    await mapWavelength.getByRole('button', { name: 'Worst of both' }).click();
+    assert.equal(await cells.nth(0).locator('b').innerText(), '0.81');    const lossChart = page.getByRole('region', { name: 'Insertion loss chart, scroll horizontally on narrow screens' });
     assert.equal(await page.getByRole('group', { name: 'Chart zoom' }).count(), 0);
     await lossChart.locator('.live-chart-hit[data-channel="2"]').hover();
     await assertText(page.getByTestId('live-loss-readout'), 'Channel 2 · 1310 nm 1.2000 dB · 1550 nm 2.9876 dB · Fail · port p2');

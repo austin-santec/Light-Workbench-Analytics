@@ -295,3 +295,4 @@ button:disabled,select:disabled,input:disabled { cursor:default; }
 .current-readings-table .sort-header { padding:0; border:0; background:none; color:inherit; font:inherit; cursor:pointer; white-space:nowrap; }
 .current-readings-table .sort-header:hover { color:var(--ink); }
 .current-readings-table th[aria-sort] .sort-header { color:var(--ink); }
+.live-map-controls { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-bottom:10px; }
