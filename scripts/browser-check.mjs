@@ -1814,7 +1814,7 @@ try {
     await visit('/unit');
     await page.getByRole('heading', { name: 'Live unit lookup' }).waitFor();
     assert.equal(await page.getByRole('group', { name: 'Unit search filters' }).count(), 0, 'unit lookup has no search filters');
-    await page.getByText('Enter at least 2 characters of a main-board or switch serial.').waitFor();
+    assert.equal(await page.getByText('Enter at least 2 characters', { exact: false }).count(), 0, 'no search hint line');
     const searchBox = page.getByRole('searchbox', { name: 'Look up a live unit' });
     await searchBox.fill('DEMO');
     await page.getByRole('list', { name: 'Matching live units' }).getByText('DEMO-LIVE-001').waitFor();
@@ -1824,10 +1824,10 @@ try {
     await page.getByRole('status').filter({ hasText: 'The live response was not recognized.' }).waitFor();
     unitSearchMode = 'connected';
     await searchBox.fill('');
-    await page.getByText('Enter at least 2 characters of a main-board or switch serial.').waitFor();
+    await page.getByRole('list', { name: 'Matching live units' }).waitFor({ state: 'detached' });
     unitSearchMode = 'not_connected';
     runActivityMode = previousRunActivityMode;
-    check('Live unit search is serial-only: no filter row, a serial-only request, and a mismatched echo is rejected');
+    check('Live unit search is serial-only: no filter row or hint line, a serial-only request, a mismatched echo is rejected, and clearing the serial clears the results');
   }
 
   {
@@ -2053,9 +2053,17 @@ try {
     await mapCell(2).waitFor();
     assert.match(await mapCell(2).getAttribute('class'), /classification-fail/);
     assert.equal(await page.getByRole('group', { name: 'Unit search filters' }).count(), 0);
+    // Layout: Runs and Limits share a row, What happened then Switch firmware close the page, and the toggle sits on the source line.
+    const panelTitles = await page.locator('main .live-unit-panel h2').allTextContents();
+    assert.deepEqual(panelTitles.slice(0, 3), ['Runs', 'Limits', 'Insertion loss by logical channel']);
+    assert.deepEqual(panelTitles.slice(-2), ['What happened', 'Switch firmware']);
+    const panelBox = title => page.locator('main .live-unit-panel').filter({ has: page.getByRole('heading', { name: title, exact: true }) }).boundingBox();
+    const [runsBox, limitsBox] = [await panelBox('Runs'), await panelBox('Limits')];
+    assert.ok(Math.abs(runsBox.y - limitsBox.y) < 2 && runsBox.x < limitsBox.x, 'Runs left of Limits on one row');
+    assert.equal(await page.locator('.live-unit-source').getByRole('group', { name: 'Readings shown on this page' }).count(), 1);
+    assert.equal(await page.locator('#live-readings-note').count(), 0);
     const viewGroup = page.getByRole('group', { name: 'Readings shown on this page' });
     assert.deepEqual(await viewGroup.getByRole('button').allTextContents(), ['Current run', 'Most recent']);
-    await assertText(page.locator('#live-readings-note'), 'Readings from run 1 only.');
     assert.equal(latestRequests.includes(9204), false, 'other runs load only for Most recent');
     assert.equal(await page.getByTestId('failing-channel-range').innerText(), '2-3');
     await viewGroup.getByRole('button', { name: 'Most recent', exact: true }).click();

@@ -136,7 +136,7 @@ function Panel({ title, detail, children, className = '' }: { title: string; det
 }
 
 function SearchResults({ state, runnable, onOpen }: { state: AsyncState<UnitSearchConnectedResponse>; runnable: boolean; onOpen: (unitId: number) => void }) {
-  if (!runnable) return <p className="preview-note" role="status">Enter at least 2 characters of a main-board or switch serial.</p>;
+  if (!runnable) return null;
   if (state.kind !== 'ready') return <StateMessage state={state} />;
   if (state.data.items.length === 0) return <div className="live-unit-state" role="status">No units match.</div>;
   return <div className="live-unit-search-results" role="list" aria-label="Matching live units">
@@ -753,14 +753,10 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
       <nav aria-label="Breadcrumb"><a href="#/" className="lnk">Overview</a><span aria-hidden="true">/</span><span>Units</span><span aria-hidden="true">/</span><span>{detail?.unit.main_board_serial ?? 'Live lookup'}</span></nav>
       <label className="live-unit-search"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5L21 21" /></svg><span className="sr-only">Look up a live unit</span><input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Main-board or switch serial" aria-describedby="live-unit-search-help" /></label>
     </div>
-    <div className="live-unit-source"><LiveBadge /><span id="live-unit-search-help">Searches the connected read-only test database. Timestamps display locally; hover or focus them for UTC.</span></div>
+    <div className="live-unit-source"><LiveBadge /><span id="live-unit-search-help">Searches the connected read-only test database. Timestamps display locally; hover or focus them for UTC.</span>
+      {detail && selectedRun && !invalidRun && <span className="live-readings-toggle"><SegmentedControl label="Readings shown on this page" value={readingsView} onChange={changeReadingsView} options={READINGS_VIEWS} /></span>}
+    </div>
     <SearchResults state={searchState} runnable={searchRunnable} onOpen={openUnit} />
-    {detail && selectedRun && !invalidRun && <div className="live-readings-bar">
-      <SegmentedControl label="Readings shown on this page" value={readingsView} onChange={changeReadingsView} options={READINGS_VIEWS} describedBy="live-readings-note" />
-      <span id="live-readings-note" className="preview-note">{latestView
-        ? 'Newest reading per channel across this switch\'s runs, so retests show the unit as it is now.'
-        : `Readings from run ${selectedRun.run_number} only.`}</span>
-    </div>}
     {latestView && detail && selectedRun && !invalidRun && (latestState.kind === 'failed'
       ? <div className="live-unit-state" role="status">{latestState.message} <button type="button" className="lnk" onClick={retryLatest}>Retry</button></div>
       : latestReadings && latestPlan && hardwareState.kind === 'ready' && <LatestSummary hardware={hardwareState.data} latest={latestReadings} runs={latestPlan.runs} olderOmitted={latestPlan.omitted > 0 || detail.has_more} selectedRun={selectedRun} />)}
@@ -772,14 +768,14 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
     {invalidRun && <UnitNotFound message="The requested run does not belong to this unit or is outside the bounded run list." onBack={() => onNavigate(route.unitId, detail?.runs[0]?.run_id ?? null, 'replace')} />}
     {detail && !invalidRun && <>
       <HeaderCard detail={detail} selectedRun={selectedRun} hardware={hardwareState} />
-      <RunSelector detail={detail} selectedRun={selectedRun} onSelect={selectRun} />
-      <SwitchFirmware detail={detail} />
-      <Timeline detail={detail} hardware={hardwareState} />
-      {selectedRun && <Panel title="Limits" detail="Try other warning and fail limits on this page; nothing is saved.">
-        <TrialLimits mode={limitMode} onModeChange={changeLimitMode} values={trialValues ?? { warning_above_db: null, fail_above_db: 3 }} onValuesChange={changeTrialValues} saved={savedLimits}
-          counts={savedCounts && verdictChannels ? { saved: savedCounts, trial: countCurrent(verdictChannels) } : null}
-          failing={verdictChannels ? failingChannels(verdictChannels) : null} activeLimitsLabel={`${trialActive ? 'custom limits' : 'saved limits'}${latestView ? ' in the most recent readings' : ''}`} />
-      </Panel>}
+      <div className={selectedRun ? 'live-unit-two-column runs-limits' : undefined}>
+        <RunSelector detail={detail} selectedRun={selectedRun} onSelect={selectRun} />
+        {selectedRun && <Panel title="Limits" detail="Try other warning and fail limits on this page; nothing is saved.">
+          <TrialLimits mode={limitMode} onModeChange={changeLimitMode} values={trialValues ?? { warning_above_db: null, fail_above_db: 3 }} onValuesChange={changeTrialValues} saved={savedLimits}
+            counts={savedCounts && verdictChannels ? { saved: savedCounts, trial: countCurrent(verdictChannels) } : null}
+            failing={verdictChannels ? failingChannels(verdictChannels) : null} activeLimitsLabel={`${trialActive ? 'custom limits' : 'saved limits'}${latestView ? ' in the most recent readings' : ''}`} />
+        </Panel>}
+      </div>
       <Panel title="Insertion loss by logical channel" detail={`${latestView ? 'Newest reading per channel across runs' : 'Current attempt per channel'}, colored by ${classificationSource}.`}>
         {verdictChannels && displayRun ? <LossChart key={`${displayRun.run_id}-${readingsView}`} run={displayRun} channels={verdictChannels} runOf={runOf} /> : <StateMessage state={pageChannelsState} empty="Select a run to see measurements." />}
       </Panel>
@@ -808,6 +804,8 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
         {hardwareState.kind === 'ready' ? <SavedAnalyses analyses={hardwareState.data.analyses} /> : <StateMessage state={hardwareState} empty="Select a run to see saved analyses." />}
         {hardwareState.kind === 'ready' && hardwareState.data.incomplete && <p className="live-unit-warning">One or more assignment-hardware result caps were reached; this evidence is incomplete.</p>}
       </Panel>
+      <Timeline detail={detail} hardware={hardwareState} />
+      <SwitchFirmware detail={detail} />
       <footer className="live-unit-footer">Live read-only test-database evidence. Saved analyses are not final manufacturing dispositions.</footer>
     </>}
   </>;

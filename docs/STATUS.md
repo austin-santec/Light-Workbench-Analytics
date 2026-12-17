@@ -1,3 +1,8 @@
+# Unit lookup layout
+
+Updated December 17, 2026. Frontend only (owner request 2026-12-17). Unit lookup panels now run: unit header; **Runs** (left) and **Limits** (right) on one row (run rows wrap to two columns there; stacked on narrow screens); loss chart; channel map and extra ports; current readings; replacement history and measurement attempts; saved analyses; **What happened**; **Switch firmware** last. The serial hint line ("Enter at least 2 characters…") is removed. The **Current run / Most recent** control moves onto the live source line at its right and loses its note; the Most recent summary line stays under it.
+
+Verification: typecheck, lint, build, `git diff --check` and `npm.cmd run test:browser` (47; checks panel order, Runs left of Limits on one row, the toggle on the source line, and no hint line). One run hit the existing Failures replacement-activity request-count timing assertion; two reruns passed all 47. Live on the 288-channel unit at 1024 px: order as above, toggle on the source row, run rows fit beside Limits without overflow.
 # Sortable Current readings
 
 Updated December 17, 2026. Frontend only (owner request 2026-12-17). Every Current readings column header in unit lookup is a sort button (Channel, Run in Most recent, Port, both wavelengths, Worst, State, Attempts, Written). The first click sorts highest first, the next lowest first, with an arrow and `aria-sort` on the active column; it starts in channel order. State sorts by severity (Fail, Warning, Too good, Pass, Unknown). Rows without a usable reading (not measured, or a stale-port reading in Most recent) stay at the bottom for value columns; ties keep channel order.
