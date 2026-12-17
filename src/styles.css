@@ -167,8 +167,8 @@ button:disabled,select:disabled,input:disabled { cursor:default; }
 .switch-firmware-list summary { cursor:pointer; font-size:12.5px; color:var(--ink2); min-height:28px; display:flex; align-items:center; }
 .switch-firmware-list pre { margin:6px 0 0; padding:10px; max-height:240px; overflow:auto; border-radius:8px; background:var(--panel2); font-family:'Geist Mono',monospace; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .live-unit-summary dd { margin:2px 0 0; color:var(--ink); font-size:13px; font-weight:500; overflow-wrap:anywhere; }
-.live-unit-run-list { display:flex; flex-direction:column; gap:5px; }
-.live-unit-run-list button { min-height:58px; display:grid; grid-template-columns:minmax(145px,1fr) minmax(110px,.7fr) minmax(140px,.9fr) minmax(190px,1.3fr); align-items:center; gap:10px; padding:8px 10px; border:1px solid transparent; border-radius:9px; background:var(--panel2); color:var(--ink); text-align:left; }
+.live-unit-run-list { position:relative; display:flex; flex-direction:column; gap:5px; overflow-y:auto; overscroll-behavior:contain; }
+.live-unit-run-list button { flex-shrink:0; min-height:58px; display:grid; grid-template-columns:minmax(145px,1fr) minmax(110px,.7fr) minmax(140px,.9fr) minmax(190px,1.3fr); align-items:center; gap:10px; padding:8px 10px; border:1px solid transparent; border-radius:9px; background:var(--panel2); color:var(--ink); text-align:left; }
 .runs-limits .live-unit-run-list button { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 10px; }
 .live-unit-run-list button[aria-current='true'] { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 7%,var(--panel)); }
 .live-unit-run-list button > span { min-width:0; display:flex; flex-direction:column; gap:2px; }

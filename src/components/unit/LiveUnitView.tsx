@@ -149,9 +149,34 @@ function SearchResults({ state, runnable, onOpen }: { state: AsyncState<UnitSear
   </div>;
 }
 
+const VISIBLE_RUNS = 3;
+
 function RunSelector({ detail, selectedRun, onSelect }: { detail: UnitDetailConnectedResponse; selectedRun: UnitRun | null; onSelect: (runId: number) => void }) {
-  return <Panel title="Runs" detail="Newest first · select a run to update all run-scoped evidence.">
-    {detail.runs.length === 0 ? <div className="live-unit-state">This unit has no runs.</div> : <div className="live-unit-run-list" role="list" aria-label="Unit runs">
+  const listRef = useRef<HTMLDivElement>(null);
+  // Show three runs at a time: cap the list at the bottom of the third row (rows grow when text wraps), then scroll.
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const fit = () => {
+      const rows = list.querySelectorAll<HTMLElement>(':scope > button');
+      if (rows.length <= VISIBLE_RUNS) { list.style.maxHeight = ''; return; }
+      // The list is the rows' offset parent (position: relative), so offsetTop is measured from its top.
+      list.style.maxHeight = `${rows[VISIBLE_RUNS - 1].offsetTop + rows[VISIBLE_RUNS - 1].offsetHeight}px`;
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [detail.runs]);
+  // Keep the selected run in view inside the list without moving the page.
+  useEffect(() => {
+    const list = listRef.current;
+    const row = list?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!list || !row) return;
+    if (row.offsetTop < list.scrollTop || row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = row.offsetTop;
+  }, [selectedRun]);
+  return <Panel title="Runs" detail={`Newest first · ${detail.runs.length > VISIBLE_RUNS ? `${detail.runs.length} runs, scroll for more · ` : ''}select a run to update all run-scoped evidence.`}>
+    {detail.runs.length === 0 ? <div className="live-unit-state">This unit has no runs.</div> : <div ref={listRef} className="live-unit-run-list" role="list" aria-label="Unit runs">
       {detail.runs.map(run => <button type="button" role="listitem" key={run.run_id} aria-current={selectedRun?.run_id === run.run_id ? 'true' : undefined} onClick={() => onSelect(run.run_id)}>
         <span><strong>Run {run.run_number}</strong><small><Time value={run.run_started_at_utc} /></small></span>
         <span><strong>{humanize(run.run_purpose)}</strong><small>{humanize(run.completion_status)}</small></span>

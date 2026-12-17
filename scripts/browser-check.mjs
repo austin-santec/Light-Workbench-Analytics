@@ -908,6 +908,11 @@ const visit = async (route, { today = true } = {}) => {
   if (route === '/queries' && runActivityMode === 'connected') await page.getByText('Live · test database', { exact: true }).first().waitFor();
 };
 const assertText = async (locator, text) => assert.ok((await locator.innerText()).includes(text), `Expected ${text}`);
+// For text that arrives after an earlier wait already passed (e.g. a subtitle updating after its value).
+const waitForText = async (locator, text) => {
+  for (let attempt = 0; attempt < 100 && !(await locator.innerText()).includes(text); attempt += 1) await page.waitForTimeout(50);
+  await assertText(locator, text);
+};
 const assertFocus = async locator => assert.ok(await locator.evaluate(element => element === document.activeElement), 'Expected keyboard focus');
 const channelFailuresPanel = () => page.getByRole('heading', { name: 'Failures by logical channel', exact: true }).locator('..').locator('..').locator('..').locator('..');
 const stationPanel = () => page.getByRole('heading', { name: /^Stations, / }).locator('..').locator('..').locator('..').locator('..');
@@ -1056,7 +1061,7 @@ try {
   unitTestTimeMode = 'no_data';
   await setOverviewRange(page, 'yesterday');
   await averageKpi.getByText('—', { exact: true }).waitFor();
-  await assertText(averageKpi, '0 finished units · No Data');
+  await waitForText(averageKpi, '0 finished units · No Data');
   unitTestTimeMode = 'singular';
   await setOverviewRange(page, 'today');
   await averageKpi.getByText('10m 00s', { exact: true }).waitFor();
@@ -1524,6 +1529,7 @@ try {
   unitStatusMode = 'values';
   await page.getByRole('button', { name: 'Refresh unit status' }).click();
   await liveFailureHistogram.getByText('4 evaluated units tested today · 3 currently failing.', { exact: true }).waitFor();
+  const replacementRequestsBeforeRefresh = replacementActivityRequests.length;
   await replacementPanel.getByRole('button', { name: 'Refresh replacement activity' }).click();
   const recommendationRequestsBeforeRefresh = recommendationUsageRequests.length;
   await recommendationPanel.getByRole('button', { name: 'Refresh', exact: true }).click();
@@ -1537,9 +1543,11 @@ try {
   recommendationUsageMode = 'values';
   await recommendationPanel.getByRole('button', { name: 'Refresh', exact: true }).click();
   await recommendationPanel.getByText('3 60.0%', { exact: true }).waitFor();
-  // The replacement refresh above is not awaited; give its request time to arrive.
-  for (let attempt = 0; attempt < 100 && replacementActivityRequests.length < 3; attempt += 1) await page.waitForTimeout(50);
-  assert.ok(replacementActivityRequests.length >= 3);
+  // Replacement activity fetches once per load and once per Refresh (range buttons only change the view), and the
+  // dev build's aborted first load may never reach the mock, so check that Refresh itself sent a request.
+  for (let attempt = 0; attempt < 100 && replacementActivityRequests.length <= replacementRequestsBeforeRefresh; attempt += 1) await page.waitForTimeout(50);
+  assert.ok(replacementActivityRequests.length > replacementRequestsBeforeRefresh, 'Refresh replacement activity sent no request');
+
   check('Replacement activity, recommendation usage, and current unit status cover shared range, connected/null values, notes, and refresh');
   {
     const failureEndpoints = [unitStatusRequests, recommendationUsageRequests, failureConcentrationRequests, failureKpisRequests, unitOutcomesWeeklyRequests];
@@ -1705,6 +1713,7 @@ try {
   assert.equal(recentFinishedRequests.at(-1).searchParams.get('period'), 'last_30_days');
   assert.equal(recentFinishedRequests.at(-1).searchParams.getAll('purpose').join(','), 'production');
   // The synthetic Last 30 days window ends before DEMO-LIVE-701 finished, so it is not in it.
+  for (let attempt = 0; attempt < 100 && await table.locator('tbody tr').count() !== 2; attempt += 1) await page.waitForTimeout(50);
   assert.equal(await table.locator('tbody tr').count(), 2);
   await assertText(table, 'Yesterday 16:40');
   await assertText(table, 'Nov 18 09:05');
@@ -2035,7 +2044,8 @@ try {
       unit: { unit_id: 9004, main_board_serial: 'DEMO-LIVE-004', part_number: 'DEMO-PN', unit_model: 'DEMO-MODEL-A', front_panel_channel_count: 5, created_at_utc: '2026-10-01T15:00:00Z', updated_at_utc: '2026-11-20T18:00:00Z' },
       assignments: [{ assignment_id: 22, switch_serial: 'DEMO-SW-022', switch_model: 'OSX-150', firmware_version: null, cli_firmware_status: 'not_recorded', cli_firmware: null, installed_at_utc: '2026-10-01T16:00:00Z', installed_by: 'DEMO-OPERATOR-A', removed_at_utc: null, removed_by: null, removal_reason: null }],
       assignments_incomplete: false, has_more: false,
-      runs: [retestRun(9205, 3, '2026-11-24T18:00:00Z', 1, true), retestRun(9204, 2, '2026-11-23T18:00:00Z', 1), retestRun(9203, 1, '2026-11-22T18:00:00Z', 4)],
+      // Two newer runs on another switch assignment: listed (five runs, so the list scrolls) but never part of Most recent.
+      runs: [{ ...retestRun(9207, 5, '2026-11-26T18:00:00Z', 0), assignment_id: 23 }, { ...retestRun(9206, 4, '2026-11-25T18:00:00Z', 0), assignment_id: 23 }, retestRun(9205, 3, '2026-11-24T18:00:00Z', 1, true), retestRun(9204, 2, '2026-11-23T18:00:00Z', 1), retestRun(9203, 1, '2026-11-22T18:00:00Z', 4)],
     }) }));
     await page.route('**/api/v1/runs/9203/channels', route => { latestRequests.push(9203); return route.fulfill(channelsBody(9203, [
       retestAttempt(301, 1, 1, 1.1, '2026-11-22T18:10:00Z', 'pass'), retestAttempt(302, 2, 2, 2.9, '2026-11-22T18:11:00Z', 'fail'),
@@ -2061,6 +2071,16 @@ try {
     const [runsBox, limitsBox] = [await panelBox('Runs'), await panelBox('Limits')];
     assert.ok(Math.abs(runsBox.y - limitsBox.y) < 2 && runsBox.x < limitsBox.x, 'Runs left of Limits on one row');
     assert.equal(await page.locator('.live-unit-source').getByRole('group', { name: 'Readings shown on this page' }).count(), 1);
+    // Runs list: three rows tall, scrollable, with the selected (fifth) run scrolled into view.
+    const runList = page.getByRole('list', { name: 'Unit runs' });
+    const runListState = await runList.evaluate(list => {
+      const box = list.getBoundingClientRect();
+      const inView = row => { const r = row.getBoundingClientRect(); return r.top >= box.top - 1 && r.bottom <= box.bottom + 1; };
+      const rows = [...list.querySelectorAll(':scope > button')];
+      return { scrolls: list.scrollHeight > list.clientHeight, fullyVisible: rows.filter(inView).length, selectedInView: inView(list.querySelector('[aria-current="true"]')) };
+    });
+    assert.deepEqual(runListState, { scrolls: true, fullyVisible: 3, selectedInView: true });
+    await assertText(page.locator('main .live-unit-panel').filter({ has: page.getByRole('heading', { name: 'Runs', exact: true }) }), '5 runs, scroll for more');
     assert.equal(await page.locator('#live-readings-note').count(), 0);
     const viewGroup = page.getByRole('group', { name: 'Readings shown on this page' });
     assert.deepEqual(await viewGroup.getByRole('button').allTextContents(), ['Current run', 'Most recent']);
@@ -2118,7 +2138,7 @@ try {
     await page.unroute('**/api/v1/assignments/22/hardware');
     unitSearchMode = 'not_connected';
     runActivityMode = previousRunActivityMode;
-    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, the loss chart hover readout and zoom keep channels readable, custom limits recolor the page without saving, the failing channel range copies as ranges, and the page-wide Most recent setting shows retests across the map, chart, readings, attempts and copy range without voided runs or stale-port readings, and Current readings columns sort highest or lowest first');
+    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, the loss chart hover readout and zoom keep channels readable, custom limits recolor the page without saving, the failing channel range copies as ranges, and the page-wide Most recent setting shows retests across the map, chart, readings, attempts and copy range without voided runs or stale-port readings, Current readings columns sort highest or lowest first, and the runs list shows three runs at a time');
   }
 
   await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Failures & replacements' }).click();

@@ -1,3 +1,10 @@
+# Unit runs list shows three at a time
+
+Updated December 17, 2026. Frontend only (owner request 2026-12-17). The unit lookup **Runs** list is capped at the height of its first three rows (measured in the browser, since rows grow when text wraps) and scrolls for the rest; the selected run is scrolled into view inside the list without moving the page, and the panel note says how many runs there are when there are more than three.
+
+Browser-check stability: three pre-existing timing races were fixed while verifying this. The Failures replacement-activity check expected a total of three requests, but that endpoint is fetched once per load and once per Refresh (range buttons only change the view), and the dev build's aborted first load may never reach the mock; it now checks that Refresh itself sends a request. The Overview "No Data" subtitle and the Recently finished row count after a range change now poll instead of reading once.
+
+Verification: typecheck, lint, build, `git diff --check` and `npm.cmd run test:browser` (47) passing five runs in a row after the fixes. The synthetic unit now lists five runs and checks that three are fully visible, the list scrolls, the selected fifth run is in view, and the note reads "5 runs, scroll for more". Live on the 288-channel unit (6 runs): with Run 1 selected the list shows Runs 3, 2 and 1 at full height (about 97 px each) and scrolls up to the rest.
 # Unit lookup layout
 
 Updated December 17, 2026. Frontend only (owner request 2026-12-17). Unit lookup panels now run: unit header; **Runs** (left) and **Limits** (right) on one row (run rows wrap to two columns there; stacked on narrow screens); loss chart; channel map and extra ports; current readings; replacement history and measurement attempts; saved analyses; **What happened**; **Switch firmware** last. The serial hint line ("Enter at least 2 characters…") is removed. The **Current run / Most recent** control moves onto the live source line at its right and loses its note; the Most recent summary line stays under it.
