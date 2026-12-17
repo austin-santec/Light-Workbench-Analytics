@@ -289,3 +289,6 @@ button:disabled,select:disabled,input:disabled { cursor:default; }
 .live-unavailable span { color:var(--ink2); font-size:13.5px; max-width:720px; }
 .live-unavailable button, .panel-status button { min-height:36px; padding:0 14px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-weight:600; cursor:pointer; }
 .panel-status { min-height:110px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; text-align:center; padding:18px; border-radius:10px; background:var(--panel2); color:var(--muted); font-size:13px; }
+.current-readings-table .sort-header { padding:0; border:0; background:none; color:inherit; font:inherit; cursor:pointer; white-space:nowrap; }
+.current-readings-table .sort-header:hover { color:var(--ink); }
+.current-readings-table th[aria-sort] .sort-header { color:var(--ink); }

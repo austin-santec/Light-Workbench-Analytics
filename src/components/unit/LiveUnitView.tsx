@@ -461,8 +461,26 @@ function ReplacementHistory({ detail, hardware, onSelectRun }: { detail: UnitDet
   return <div className="table-scroll" tabIndex={0} role="region" aria-label="Replacement history, scroll horizontally on narrow screens"><table className="live-unit-table replacement-table"><thead><tr><th>At</th><th>Channel</th><th>Port move</th><th>Reason / by</th><th>Related run</th><th>Recommendation</th></tr></thead><tbody>{[...hardware.replacements].sort((a, b) => Date.parse(a.replaced_at_utc) - Date.parse(b.replaced_at_utc)).map(item => <tr key={item.replacement_id}><td><Time value={item.replaced_at_utc} /></td><th>{item.logical_channel}</th><td>p{item.previous_physical_port} → p{item.replacement_physical_port}</td><td>{item.reason}<small>{item.replaced_by}{item.notes ? ` · ${item.notes}` : ''}</small></td><td>{item.related_run_id && runIds.has(item.related_run_id) ? <button type="button" className="lnk table-link" onClick={() => onSelectRun(item.related_run_id as number)}>Run ID {item.related_run_id}</button> : item.related_run_id ?? '—'}</td><td>{item.source_recommendation_id ? `Recommendation ID ${item.source_recommendation_id}` : 'Not from a recommendation'}</td></tr>)}</tbody></table></div>;
 }
 
+type ReadingSortKey = 'channel' | 'run' | 'port' | 'wl1' | 'wl2' | 'worst' | 'state' | 'attempts' | 'written';
+type SortDirection = 'asc' | 'desc';
+/** State sorts by severity: Fail highest, then Warning, Too good, Pass, Unknown. */
+const STATE_SEVERITY: Record<Classification, number> = { fail: 4, warning: 3, too_good: 2, pass: 1, unknown: 0 };
+
+/** Channels ordered by a value; channels without a value go last in either direction; ties keep channel order. */
+function sortChannels(channels: readonly number[], value: (channel: number) => number | null, direction: SortDirection): number[] {
+  return [...channels].sort((a, b) => {
+    const left = value(a);
+    const right = value(b);
+    if (left === null || right === null) return left === right ? a - b : left === null ? 1 : -1;
+    return (direction === 'asc' ? left - right : right - left) || a - b;
+  });
+}
+
 /** `runOf` is set in Most recent mode: a Run column is added, attempts count across runs and stale-port readings need a retest. */
 function CurrentReadings({ channels, hardware, runOf }: { channels: RunChannelsConnectedResponse; hardware: AssignmentHardwareConnectedResponse | null; runOf?: Map<number, number> }) {
+  const [chosenSort, setSort] = useState<{ key: ReadingSortKey; direction: SortDirection }>({ key: 'channel', direction: 'asc' });
+  // The Run column exists only in Most recent; without it, fall back to channel order.
+  const sort = chosenSort.key === 'run' && !runOf ? { key: 'channel' as const, direction: 'asc' as const } : chosenSort;
   const attemptCounts = new Map<number, number>();
   for (const attempt of channels.logical_channels) {
     if (attempt.logical_channel !== null) attemptCounts.set(attempt.logical_channel, (attemptCounts.get(attempt.logical_channel) ?? 0) + 1);
@@ -474,14 +492,43 @@ function CurrentReadings({ channels, hardware, runOf }: { channels: RunChannelsC
   const first = [...current.values()][0];
   const effectivePort = new Map(hardware?.channel_map.map(item => [item.logical_channel, item.effective_physical_port]) ?? []);
   const columns = runOf ? 9 : 8;
+  const isStale = (channel: number, item: ChannelAttempt) => runOf !== undefined && effectivePort.has(channel) && effectivePort.get(channel) !== item.physical_port;
+  // Sort value per column; rows without a usable reading have none and always sort last.
+  const sortValue = (channel: number): number | null => {
+    if (sort.key === 'channel') return channel;
+    const item = current.get(channel);
+    if (!item) return null;
+    if (sort.key === 'run') return runOf?.get(item.measurement_id) ?? null;
+    if (sort.key === 'attempts') return attemptCounts.get(channel) ?? 1;
+    if (isStale(channel, item)) return null;
+    switch (sort.key) {
+      case 'port': return item.physical_port;
+      case 'wl1': return item.wavelength_1_il_db;
+      case 'wl2': return item.wavelength_2_il_db;
+      case 'worst': return Math.max(item.wavelength_1_il_db, item.wavelength_2_il_db);
+      case 'state': return STATE_SEVERITY[item.classification ?? 'unknown'];
+      case 'written': return Date.parse(item.written_at_utc);
+    }
+  };
+  const sorted = sortChannels(channelNumbers, sortValue, sort.direction);
+  const header = (key: ReadingSortKey, label: string) => {
+    const active = sort.key === key;
+    const next = active ? (sort.direction === 'desc' ? 'lowest first' : 'highest first') : 'highest first';
+    return <th scope="col" aria-sort={active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}>
+      <button type="button" className="sort-header" title={`Sort by ${label}, ${next}`} onClick={() => setSort(active ? { key, direction: sort.direction === 'desc' ? 'asc' : 'desc' } : { key, direction: 'desc' })}>
+        {label}<span aria-hidden="true">{active ? (sort.direction === 'asc' ? ' ↑' : ' ↓') : ''}</span>
+      </button>
+    </th>;
+  };
   return <div className="table-scroll current-readings-scroll" tabIndex={0} role="region" aria-label="Current readings, scroll to see every channel">
     <table className="live-unit-table current-readings-table">
-      <thead><tr><th>Channel</th>{runOf && <th>Run</th>}<th>Port</th><th>{first ? `${first.wavelength_1_nm} nm` : 'Wavelength 1'}</th><th>{first ? `${first.wavelength_2_nm} nm` : 'Wavelength 2'}</th><th>Worst</th><th>State</th><th>Attempts</th><th>Written</th></tr></thead>
-      <tbody>{channelNumbers.map(channel => {
+      <caption className="sr-only">Column buttons sort highest to lowest, then lowest to highest. Channels without a usable reading stay at the bottom.</caption>
+      <thead><tr>{header('channel', 'Channel')}{runOf && header('run', 'Run')}{header('port', 'Port')}{header('wl1', first ? `${first.wavelength_1_nm} nm` : 'Wavelength 1')}{header('wl2', first ? `${first.wavelength_2_nm} nm` : 'Wavelength 2')}{header('worst', 'Worst')}{header('state', 'State')}{header('attempts', 'Attempts')}{header('written', 'Written')}</tr></thead>
+      <tbody>{sorted.map(channel => {
         const item = current.get(channel);
         if (!item) return <tr key={channel} className="superseded-row"><th>{channel}</th><td colSpan={columns - 1}>{runOf ? 'Not measured in any listed run' : 'No current measurement in this run'}</td></tr>;
         const port = effectivePort.get(channel);
-        if (runOf && port !== undefined && port !== item.physical_port) return <tr key={channel} className="superseded-row"><th>{channel}</th><td>{runOf.get(item.measurement_id) ?? '—'}</td><td colSpan={columns - 2}>Latest reading was on p{item.physical_port}, before the port changed to p{port}; needs a retest</td></tr>;
+        if (isStale(channel, item)) return <tr key={channel} className="superseded-row"><th>{channel}</th><td>{runOf?.get(item.measurement_id) ?? '—'}</td><td colSpan={columns - 2}>Latest reading was on p{item.physical_port}, before the port changed to p{port}; needs a retest</td></tr>;
         const classification = item.classification ?? 'unknown';
         return <tr key={channel}>
           <th>{channel}</th>

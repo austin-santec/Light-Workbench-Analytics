@@ -1925,7 +1925,7 @@ try {
     await readings.waitFor();
     const rows = readings.locator('tbody tr');
     assert.equal(await rows.count(), 3);
-    assert.deepEqual(await readings.locator('thead th').allTextContents(), ['Channel', 'Port', '1310 nm', '1550 nm', 'Worst', 'State', 'Attempts', 'Written']);
+    assert.deepEqual(await readings.locator('thead th button').evaluateAll(nodes => nodes.map(node => node.firstChild.textContent)), ['Channel', 'Port', '1310 nm', '1550 nm', 'Worst', 'State', 'Attempts', 'Written']);
     assert.deepEqual((await rows.nth(0).locator('th,td').allTextContents()).slice(0, 7), ['1', 'p1', '0.81', '0.65', '0.81', 'Pass', '2']);
     assert.deepEqual((await rows.nth(1).locator('th,td').allTextContents()).slice(0, 7), ['2', 'p2', '1.20', '2.99', '2.99', 'Fail', '1']);
     await assertText(rows.nth(2), 'No current measurement in this run');
@@ -2071,7 +2071,7 @@ try {
     assert.match(await mapCell(4).getAttribute('data-detail'), /Latest reading was on p4, before the port changed; needs a retest/);
     assert.match(await mapCell(5).getAttribute('data-detail'), /Not measured in any listed run/);
     const latestRows = page.getByRole('region', { name: 'Current readings, scroll to see every channel' }).locator('tbody tr');
-    assert.deepEqual(await page.locator('.current-readings-table thead th').allTextContents(), ['Channel', 'Run', 'Port', '1310 nm', '1550 nm', 'Worst', 'State', 'Attempts', 'Written']);
+    assert.deepEqual(await page.locator('.current-readings-table thead th button').evaluateAll(nodes => nodes.map(node => node.firstChild.textContent)), ['Channel', 'Run', 'Port', '1310 nm', '1550 nm', 'Worst', 'State', 'Attempts', 'Written']);
     assert.deepEqual((await latestRows.nth(1).locator('td').allTextContents()).slice(0, 1).concat(await latestRows.nth(1).locator('.reading-state').allTextContents()), ['2', 'Pass']);
     assert.equal(await latestRows.nth(1).locator('td').nth(6).textContent(), '2', 'attempts count across runs');
     await assertText(latestRows.nth(3), 'before the port changed to p9; needs a retest');
@@ -2093,12 +2093,24 @@ try {
     await assertText(page.getByTestId('failing-channel-range'), '2-3');
     assert.equal(await page.getByTestId('latest-map-summary').count(), 0);
     await page.evaluate(() => localStorage.removeItem('lwa-unit-readings-view'));
+    // Current readings sort: highest first, then lowest first; channel 5 has no reading and stays last.
+    const readingsTable = page.locator('.current-readings-table');
+    const sortedChannels = () => readingsTable.locator('tbody tr th').allTextContents();
+    assert.deepEqual(await sortedChannels(), ['1', '2', '3', '4', '5']);
+    await readingsTable.getByRole('button', { name: 'Worst', exact: true }).click();
+    assert.deepEqual(await sortedChannels(), ['2', '3', '1', '4', '5']);
+    assert.equal(await readingsTable.locator('th[aria-sort]').getAttribute('aria-sort'), 'descending');
+    await readingsTable.getByRole('button', { name: 'Worst', exact: true }).click();
+    assert.deepEqual(await sortedChannels(), ['4', '1', '3', '2', '5']);
+    assert.equal(await readingsTable.locator('th[aria-sort]').getAttribute('aria-sort'), 'ascending');
+    await readingsTable.getByRole('button', { name: /^Channel/ }).click();
+    assert.deepEqual(await sortedChannels(), ['5', '4', '3', '2', '1']);
     for (const runId of [9203, 9204, 9205]) await page.unroute(`**/api/v1/runs/${runId}/channels`);
     await page.unroute('**/api/v1/units/9004');
     await page.unroute('**/api/v1/assignments/22/hardware');
     unitSearchMode = 'not_connected';
     runActivityMode = previousRunActivityMode;
-    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, the loss chart hover readout and zoom keep channels readable, custom limits recolor the page without saving, the failing channel range copies as ranges, and the page-wide Most recent setting shows retests across the map, chart, readings, attempts and copy range without voided runs or stale-port readings');
+    check('Live unit detail lists the current reading for every mapped channel, the channel map tooltip shows both wavelengths, the loss chart hover readout and zoom keep channels readable, custom limits recolor the page without saving, the failing channel range copies as ranges, and the page-wide Most recent setting shows retests across the map, chart, readings, attempts and copy range without voided runs or stale-port readings, and Current readings columns sort highest or lowest first');
   }
 
   await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Failures & replacements' }).click();

@@ -1,3 +1,8 @@
+# Sortable Current readings
+
+Updated December 17, 2026. Frontend only (owner request 2026-12-17). Every Current readings column header in unit lookup is a sort button (Channel, Run in Most recent, Port, both wavelengths, Worst, State, Attempts, Written). The first click sorts highest first, the next lowest first, with an arrow and `aria-sort` on the active column; it starts in channel order. State sorts by severity (Fail, Warning, Too good, Pass, Unknown). Rows without a usable reading (not measured, or a stale-port reading in Most recent) stay at the bottom for value columns; ties keep channel order.
+
+Verification: typecheck, lint, build, `git diff --check` and `npm.cmd run test:browser` (47; the synthetic retest unit checks Worst highest then lowest first with the unmeasured channel last, `aria-sort`, and Channel reversed). Live on the 288-channel unit: Worst highest first starts with channel 171 (31.48 dB), lowest first with 1.25 dB, and State highest first lists Fail rows first.
 # Unit lookup: page-wide Current run / Most recent, filters removed
 
 Updated December 16, 2026. Frontend only (owner requests 2026-12-16). The unit search filter row (Period, Run purpose, Model, Mode, Channels, Station, Operator, Clear) is removed: unit lookup is serial-only again and units can no longer be browsed by filter without a serial (the backend search parameters are unchanged and unused by this page). In its place, once a unit is open, a **Current run / Most recent** control sets the readings for the whole page, remembered in this browser (`lwa-unit-readings-view`). It replaces the channel-map-only toggle.
