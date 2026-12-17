@@ -19,7 +19,7 @@ import type { UnitHashRoute } from '../../lib/routes';
 import type { Choice, LiveWavelength, Purpose } from '../../types';
 import { latestMapRuns, mergeLatestReadings, withoutStalePorts, type LatestReadings, type LatestSource } from '../../lib/latestReadings';
 import { SegmentedControl } from '../SegmentedControl';
-import { applyTrialLimits, countCurrent, failingChannels, trialLimitProblem, trialRunLimits, type TrialLimitValues } from '../../lib/trialLimits';
+import { applyTrialLimits, countCurrent, failingChannels, trialLimitProblem, warningOrFailingChannels, trialRunLimits, type TrialLimitValues } from '../../lib/trialLimits';
 import { TrialLimits, type LimitMode } from './TrialLimits';
 
 const TRIAL_LIMITS_KEY = 'lwa-unit-trial-limits';
@@ -798,7 +798,8 @@ export function LiveUnitView({ route, onNavigate }: LiveUnitViewProps) {
         {selectedRun && <Panel title="Limits" detail="Try other warning and fail limits on this page; nothing is saved.">
           <TrialLimits mode={limitMode} onModeChange={changeLimitMode} values={trialValues ?? { warning_above_db: null, fail_above_db: 3 }} onValuesChange={changeTrialValues} saved={savedLimits}
             counts={savedCounts && verdictChannels ? { saved: savedCounts, trial: countCurrent(verdictChannels) } : null}
-            failing={verdictChannels ? failingChannels(verdictChannels) : null} activeLimitsLabel={`${trialActive ? 'custom limits' : 'saved limits'}${latestView ? ' in the most recent readings' : ''}`} />
+            failing={verdictChannels ? failingChannels(verdictChannels) : null} warningOrFailing={verdictChannels ? warningOrFailingChannels(verdictChannels) : null}
+            activeLimitsLabel={`${trialActive ? 'custom limits' : 'saved limits'}${latestView ? ' in the most recent readings' : ''}`} />
         </Panel>}
       </div>
       <Panel title="Insertion loss by logical channel" detail={`${latestView ? 'Newest reading per channel across runs' : 'Current attempt per channel'}, colored by ${classificationSource}.`}>

@@ -1,3 +1,8 @@
+# Copy warning channel range
+
+Updated December 17, 2026. Frontend only (owner request 2026-12-17). The unit lookup **Limits** panel has a **Copy warning channel range** button below **Copy failing channel range**. It copies every channel above the warning limit, so warning and failing channels together, as ascending ranges under the active limits (saved or custom) and the page's Current run / Most recent setting. Each button keeps its own copied status. With warning turned off in custom limits it matches the failing range.
+
+Verification: typecheck, lint, build, `git diff --check` and `npm.cmd run test:browser` (47) twice. The synthetic 60-channel unit now has warnings on channels 12 and 20, and the check copies `3, 5, 7-10, 12, 19-20` and covers the disabled empty state. Live on the 288-channel unit, run 4: 49 failing and 73 warning or failing, which matches 49 fail + 24 warning in Current readings.
 # Unit runs list shows three at a time
 
 Updated December 17, 2026. Frontend only (owner request 2026-12-17). The unit lookup **Runs** list is capped at the height of its first three rows (measured in the browser, since rows grow when text wraps) and scrolls for the rest; the selected run is scrolled into view inside the list without moving the page, and the panel note says how many runs there are when there are more than three.

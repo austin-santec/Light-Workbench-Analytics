@@ -38,8 +38,26 @@ function countLine(counts: ClassificationCounts) {
   return `${counts.fail} fail · ${counts.warning} warning · ${counts.too_good} too good · ${counts.pass} pass`;
 }
 
+/** One copy button with its range and status; a status only describes the range it copied. */
+function CopyChannelRange({ label, noun, channels, activeLimitsLabel, testId }: { label: string; noun: string; channels: number[]; activeLimitsLabel: string; testId: string }) {
+  const range = formatChannelRanges(channels);
+  const [copyStatus, setCopyStatus] = useState<{ range: string; copied: boolean } | null>(null);
+  const copy = async () => {
+    const copied = await copyText(range);
+    setCopyStatus({ range, copied });
+  };
+  const status = copyStatus && copyStatus.range === range ? copyStatus : null;
+  return <div className="trial-copy-row">
+    <button type="button" className="trial-copy-button" onClick={() => { void copy(); }} disabled={channels.length === 0}>{label}</button>
+    {channels.length === 0
+      ? <span className="preview-note">No {noun} channels with {activeLimitsLabel}.</span>
+      : <span>{channels.length} {noun} with {activeLimitsLabel}: <code data-testid={testId}>{range}</code></span>}
+    <span role="status" className="trial-copy-status">{status ? (status.copied ? 'Copied to clipboard.' : 'Could not copy; select the range and copy it.') : ''}</span>
+  </div>;
+}
+
 /** Saved/Custom warning and fail limits for this page. Applies only a valid pair; an invalid draft shows why and keeps the last applied pair. */
-export function TrialLimits({ mode, onModeChange, values, onValuesChange, saved, counts, failing, activeLimitsLabel }: {
+export function TrialLimits({ mode, onModeChange, values, onValuesChange, saved, counts, failing, warningOrFailing, activeLimitsLabel }: {
   mode: LimitMode;
   onModeChange: (mode: LimitMode) => void;
   values: TrialLimitValues;
@@ -48,16 +66,10 @@ export function TrialLimits({ mode, onModeChange, values, onValuesChange, saved,
   counts: { saved: ClassificationCounts; trial: ClassificationCounts } | null;
   /** Failing logical channels under the active limits; null until the run's channels load. */
   failing: number[] | null;
+  /** Logical channels above the warning limit (warning or fail) under the active limits; null until the run's channels load. */
+  warningOrFailing: number[] | null;
   activeLimitsLabel: string;
 }) {
-  const range = failing ? formatChannelRanges(failing) : '';
-  const [copyStatus, setCopyStatus] = useState<{ range: string; copied: boolean } | null>(null);
-  const copy = async () => {
-    const copied = await copyText(range);
-    setCopyStatus({ range, copied });
-  };
-  // A status only describes the range it copied.
-  const status = copyStatus && copyStatus.range === range ? copyStatus : null;
   const [draft, setDraft] = useState({ warning: values.warning_above_db === null ? '' : String(values.warning_above_db), fail: String(values.fail_above_db) });
   const [applied, setApplied] = useState(values);
   // Values can change from outside (first switch to Custom seeds them from the run); follow them.
@@ -94,12 +106,9 @@ export function TrialLimits({ mode, onModeChange, values, onValuesChange, saved,
       {saved ? savedLine : "This run's saved limits could not be validated, so custom limits are unavailable."}
       {mode === 'custom' && saved && ' Custom limits recolor the chart, channel map and tables on this page only. Too good stays from the run. Nothing is saved to the database; leave Warning blank to turn it off.'}
     </p>
-    {failing !== null && <div className="trial-limits-copy">
-      <button type="button" className="trial-copy-button" onClick={() => { void copy(); }} disabled={failing.length === 0}>Copy failing channel range</button>
-      {failing.length === 0
-        ? <span className="preview-note">No failing channels with {activeLimitsLabel}.</span>
-        : <span>{failing.length} failing with {activeLimitsLabel}: <code data-testid="failing-channel-range">{range}</code></span>}
-      <span role="status" className="trial-copy-status">{status ? (status.copied ? 'Copied to clipboard.' : 'Could not copy; select the range and copy it.') : ''}</span>
+    {failing !== null && warningOrFailing !== null && <div className="trial-limits-copy">
+      <CopyChannelRange label="Copy failing channel range" noun="failing" channels={failing} activeLimitsLabel={activeLimitsLabel} testId="failing-channel-range" />
+      <CopyChannelRange label="Copy warning channel range" noun="warning or failing" channels={warningOrFailing} activeLimitsLabel={activeLimitsLabel} testId="warning-channel-range" />
     </div>}
     {mode === 'custom' && counts && <p className="trial-limits-counts" data-testid="trial-limits-counts">
       <span><strong>Saved limits:</strong> {countLine(counts.saved)}</span>

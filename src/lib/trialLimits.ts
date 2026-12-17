@@ -59,6 +59,10 @@ export function formatChannelRanges(channels: readonly number[]): string {
   return parts.join(', ');
 }
 
+/** Logical channels whose current attempt is above the warning limit: classified warning or fail. */
+export function warningOrFailingChannels(channels: RunChannelsConnectedResponse): number[] {
+  return channels.logical_channels.filter(item => item.is_current && (item.classification === 'warning' || item.classification === 'fail') && item.logical_channel !== null).map(item => item.logical_channel as number);
+}
 /** Logical channels whose current attempt is classified fail. */
 export function failingChannels(channels: RunChannelsConnectedResponse): number[] {
   return channels.logical_channels.filter(item => item.is_current && item.classification === 'fail' && item.logical_channel !== null).map(item => item.logical_channel as number);

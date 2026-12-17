@@ -1968,6 +1968,8 @@ try {
     await assertText(readingRow(2), 'Pass');
     await assertText(page.locator('.trial-limits-copy'), 'No failing channels with custom limits.');
     assert.equal(await page.getByRole('button', { name: 'Copy failing channel range', exact: true }).isDisabled(), true);
+    await assertText(page.locator('.trial-limits-copy'), 'No warning or failing channels with custom limits.');
+    assert.equal(await page.getByRole('button', { name: 'Copy warning channel range', exact: true }).isDisabled(), true);
     await limitsGroup.getByRole('button', { name: 'Saved', exact: true }).click();
     await assertText(page.getByTestId('failing-channel-range'), '2');
     await assertText(readingRow(2), 'Fail');
@@ -1991,7 +1993,7 @@ try {
     }) }));
     await page.route('**/api/v1/runs/9202/channels', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
       ...envelope, run_id: 9202, extra_candidates: [], incomplete: false,
-      logical_channels: Array.from({ length: 60 }, (_, index) => ({ ...attempt(1, index + 1, index + 1, 1, 0.5 + index / 100, 0.6, true, [3, 5, 7, 8, 9, 10, 19].includes(index + 1) ? 'fail' : 'pass'), measurement_id: 100 + index })),
+      logical_channels: Array.from({ length: 60 }, (_, index) => ({ ...attempt(1, index + 1, index + 1, 1, 0.5 + index / 100, 0.6, true, [3, 5, 7, 8, 9, 10, 19].includes(index + 1) ? 'fail' : [12, 20].includes(index + 1) ? 'warning' : 'pass'), measurement_id: 100 + index })),
     }) }));
     await visit('/unit?unit=9003');
     const wideChart = page.getByRole('region', { name: 'Insertion loss chart, zoom and scroll horizontally to read each channel' });
@@ -2020,8 +2022,15 @@ try {
       Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async text => { window.__lwaCopied = text; } });
     });
     await page.getByRole('button', { name: 'Copy failing channel range', exact: true }).click();
-    await assertText(page.locator('.trial-copy-status'), 'Copied to clipboard.');
+    await assertText(page.locator('.trial-copy-status').first(), 'Copied to clipboard.');
     assert.equal(await page.evaluate(() => window.__lwaCopied), '3, 5, 7-10, 19');
+    // Copy warning channel range: everything above the warning limit, so warnings and failures together.
+    await assertText(page.locator('.trial-copy-row').nth(1), '9 warning or failing with saved limits');
+    assert.equal(await page.getByTestId('warning-channel-range').innerText(), '3, 5, 7-10, 12, 19-20');
+    assert.equal(await page.locator('.trial-copy-status').nth(1).innerText(), '');
+    await page.getByRole('button', { name: 'Copy warning channel range', exact: true }).click();
+    await assertText(page.locator('.trial-copy-status').nth(1), 'Copied to clipboard.');
+    assert.equal(await page.evaluate(() => window.__lwaCopied), '3, 5, 7-10, 12, 19-20');
     await page.unroute('**/api/v1/units/9003');
     await page.unroute('**/api/v1/runs/9202/channels');
     await page.unroute('**/api/v1/assignments/21/hardware');
